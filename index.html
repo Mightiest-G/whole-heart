@@ -1415,8 +1415,58 @@
         .wh-dialogue > div:has(> .wh-portrait) { padding-right: 50px; }
       }
 
+      /* ===== FIX-ALL11 2026-12-29 (tenth playtest) =====
+         320px battle: the header still measured ~190px (wrapped first
+         row + affinity row + controls row) and, with the stat panels
+         and Hide-UI lane, left the fighters a sliver. In battle at
+         <=360px the header is ONE 52px swipe row (every group inline,
+         scrollable), stat rows step aside (HP/STA/name stay; full
+         stats live in Stats), and the log/banner cap shorter — the
+         fighters keep the middle band. Outside battle each header row
+         is its own swipe row so nothing wraps taller. Short landscape:
+         stat panels + bottom stack slim further and the battle canvas
+         rides up so the fighters' waists clear the log/actions. */
+      @media (max-width: 360px) {
+        #root header > div:first-child, #root header > div:nth-child(2) {
+          flex-wrap: nowrap !important; overflow-x: auto; overflow-y: hidden;
+          scrollbar-width: none; justify-content: flex-start !important;
+          width: 100%; max-width: 100%;
+        }
+        #root header > div:first-child::-webkit-scrollbar,
+        #root header > div:nth-child(2)::-webkit-scrollbar { display: none; }
+        #root header > div:first-child > *, #root header > div:nth-child(2) > * { flex: 0 0 auto; }
+        html.wh-battle-open #root header {
+          flex-wrap: nowrap !important; overflow-x: auto; overflow-y: hidden;
+          justify-content: flex-start !important; height: 52px;
+          box-sizing: border-box; scrollbar-width: none;
+        }
+        html.wh-battle-open #root header::-webkit-scrollbar { display: none; }
+        html.wh-battle-open #root header > div {
+          flex: 0 0 auto; width: auto !important; order: initial !important;
+          flex-wrap: nowrap !important; align-items: center; height: 100%;
+          overflow: visible !important;
+        }
+        html.wh-battle-open .wh-battle { padding-top: 56px !important; }
+        html.wh-battle-open #wh-ui-toggle { top: 58px; }
+        .wh-battle > div:first-child > div:first-child > *:nth-child(5),
+        .wh-battle > div:first-child > div:first-child > *:nth-child(6),
+        .wh-battle > div:first-child > div:last-child > *:nth-child(4) { display: none !important; }
+        .wh-battle > div:first-child > div { padding: 5px 6px !important; }
+        .wh-battle > div:last-child > div:first-child { max-height: 56px; min-height: 40px; }
+        .wh-banner > div { max-height: 72px; }
+      }
+      @media (max-height: 500px) and (min-aspect-ratio: 1/1) {
+        html.wh-battle-open .wh-play-area > canvas { transform: translateY(-12px); }
+        .wh-battle > div:first-child > div { padding: 4px 7px !important; }
+        .wh-battle > div:first-child span { font-size: 10px; line-height: 1.2; }
+        .wh-battle > div:last-child > div:first-child { max-height: 84px; }
+      }
+      /* Scroll/swipe hint pill is dismissible (tap) and times out in
+         the shell script; it must receive the tap. */
+      #wh-scroll-hint { pointer-events: auto; cursor: pointer; }
+
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall10-20261229"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall11-20261229"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -1452,6 +1502,9 @@
         function toggle() { setHidden(!document.documentElement.classList.contains('wh-ui-hidden')); }
         btn.addEventListener('click', function (e) { e.stopPropagation(); toggle(); });
         document.addEventListener('keydown', function (e) {
+          /* FIX-ALL11: held-key repeat flickered the UI, and Ctrl/Cmd+H
+             (browser history) toggled it too. */
+          if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
           var t = e.target;
           if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
           if (e.key === 'h' || e.key === 'H') toggle();
@@ -1559,10 +1612,32 @@
         function labelButtons(root) {
           var buttons = root.querySelectorAll ? root.querySelectorAll('button') : [];
           buttons.forEach(function (btn) {
-            if (btn.getAttribute('aria-label')) return;
-            var title = btn.getAttribute('title');
-            if (title) { btn.setAttribute('aria-label', title); return; }
             var text = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+            /* FIX-ALL11: ON/OFF toggle pills (TTS/Talkback/Autoplay/
+               Music/SFX) — the title-derived aria-label hid the state
+               from screen readers and never updated. Sync aria-pressed
+               and a stateful label from the pill's own text. */
+            var state = /\bON\b/.test(text) ? 'ON' : /\bOFF\b/.test(text) ? 'OFF' : null;
+            if (state && text.length <= 24) {
+              var pressed = String(state === 'ON');
+              if (btn.getAttribute('aria-pressed') !== pressed) btn.setAttribute('aria-pressed', pressed);
+              var base = (btn.getAttribute('title') || text.replace(/\b(ON|OFF)\b/g, '')).replace(/\s+/g, ' ').trim();
+              var label = base + ' — currently ' + state;
+              if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+              return;
+            }
+            var title = btn.getAttribute('title');
+            /* Autoplay pill is icon-only: state was colour/animation
+               only. Its on-class is the amber fill. */
+            if (title && /^Toggle Autoplay/.test(title)) {
+              var on = /bg-amber-500/.test(btn.className || '');
+              if (btn.getAttribute('aria-pressed') !== String(on)) btn.setAttribute('aria-pressed', String(on));
+              var aLabel = title + ' — currently ' + (on ? 'ON' : 'OFF');
+              if (btn.getAttribute('aria-label') !== aLabel) btn.setAttribute('aria-label', aLabel);
+              return;
+            }
+            if (btn.getAttribute('aria-label')) return;
+            if (title && !text) { btn.setAttribute('aria-label', title); return; }
             if (text) return;
             var svg = btn.querySelector('svg');
             var cls = svg ? (svg.getAttribute('class') || '') : '';
@@ -1592,6 +1667,7 @@
           });
         }
         document.addEventListener('keydown', function (e) {
+          if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
           if (e.key !== 'Enter' && e.key !== ' ') return;
           var t = e.target;
           if (t && t.getAttribute && t.getAttribute('role') === 'button' &&
@@ -1672,11 +1748,15 @@
            HP/STA stay readable for the banner's whole 3 seconds. */
         function syncBanner() {
           var banner = document.querySelector('.wh-banner');
+          if (!banner) return;
           var hpRow = document.querySelector('.wh-battle > div:first-child');
-          if (!banner || !hpRow) return;
-          var rect = hpRow.getBoundingClientRect();
-          if (!rect.height) return;
-          var top = rect.bottom + 8;
+          var rect = hpRow ? hpRow.getBoundingClientRect() : null;
+          /* FIX-ALL11: a banner with no HP row (or a zero-height one)
+             stayed visibility:hidden forever; anchor it above the
+             bottom edge instead and always mark it positioned. */
+          var bh0 = banner.getBoundingClientRect().height || 72;
+          var top = rect && rect.height ? rect.bottom + 8
+            : Math.max(8, window.innerHeight - bh0 - 96);
           /* FIX-ALL5: on phones the banner below the HP panels covered
              the fighters' heads/bodies for its whole 3s. Anchor it
              just above the match log instead — feet/floor only. */
@@ -1690,6 +1770,10 @@
             var bh = banner.getBoundingClientRect().height;
             if (logRect.top > bh + 16) top = Math.max(8, logRect.top - bh - 8);
           }
+          /* FIX-ALL11: never anchor off the bottom/top edge on short
+             or 320px screens. */
+          var bhNow = banner.getBoundingClientRect().height || bh0;
+          top = Math.max(8, Math.min(top, window.innerHeight - bhNow - 8));
           banner.style.setProperty('position', 'fixed', 'important');
           banner.style.setProperty('top', Math.round(top) + 'px', 'important');
           banner.style.setProperty('left', '50%', 'important');
@@ -1744,34 +1828,60 @@
            setup well — a pill that only shows while the well scrolls and
            the player is not already at the bottom. */
         var scrollHint = document.getElementById('wh-scroll-hint');
+        /* FIX-ALL11: the swipe/scroll pill used to sit on screen
+           forever until the player reached the end of the row/well.
+           It now times out after 6s, dismisses on tap, and dismisses
+           once the player actually swipes/scrolls that row/well; it
+           re-arms when the condition clears (next scene/battle). */
+        var hintDismissed = {};
+        var hintLabel = null;
+        var hintTimer = null;
+        function hideHint() {
+          if (scrollHint && scrollHint.style.display !== 'none') scrollHint.style.display = 'none';
+          hintLabel = null;
+          if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
+        }
+        function dismissHint(label) {
+          if (label) hintDismissed[label] = true;
+          hideHint();
+        }
+        if (scrollHint) scrollHint.addEventListener('click', function () { dismissHint(hintLabel); });
         function syncScrollHint() {
           if (!scrollHint) return;
-          /* FIX-ALL10: header controls swipe row — hint while more
-             controls (Jukebox/TTS/Menu) sit off the right edge. */
+          var candidate = null;
           var ctrl = document.querySelector('#root header > div:nth-child(3)');
           if (ctrl && ctrl.scrollWidth > ctrl.clientWidth + 24 &&
               ctrl.scrollLeft + ctrl.clientWidth < ctrl.scrollWidth - 24) {
-            var cl = '◀ Swipe header for more controls ▶';
-            if (scrollHint.textContent !== cl) scrollHint.textContent = cl;
-            if (scrollHint.style.display !== 'block') scrollHint.style.display = 'block';
-            return;
-          }
-          var wells = [
-            { el: document.querySelector('.wh-arena-scroll'), label: '▼ Scroll for venues & Enter Arena' },
-            { el: document.querySelector('.wh-dialogue-main > div:last-child > div:nth-child(2)'), label: '▼ More choices — scroll' }
-          ];
-          for (var i = 0; i < wells.length; i++) {
-            var el = wells[i].el;
-            if (el && el.scrollHeight > el.clientHeight + 24 &&
-                el.scrollTop + el.clientHeight < el.scrollHeight - 24) {
-              /* Idempotent: writing textContent unconditionally would
-                 retrigger the MutationObserver below forever. */
-              if (scrollHint.textContent !== wells[i].label) scrollHint.textContent = wells[i].label;
-              if (scrollHint.style.display !== 'block') scrollHint.style.display = 'block';
-              return;
+            candidate = '◀ Swipe header for more controls ▶';
+            if (ctrl.scrollLeft > 24) hintDismissed[candidate] = true;
+          } else {
+            var wells = [
+              { el: document.querySelector('.wh-arena-scroll'), label: '▼ Scroll for venues & Enter Arena' },
+              { el: document.querySelector('.wh-dialogue-main > div:last-child > div:nth-child(2)'), label: '▼ More choices — scroll' }
+            ];
+            for (var i = 0; i < wells.length; i++) {
+              var el = wells[i].el;
+              if (el && el.scrollHeight > el.clientHeight + 24 &&
+                  el.scrollTop + el.clientHeight < el.scrollHeight - 24) {
+                candidate = wells[i].label;
+                if (el.scrollTop > 24) hintDismissed[candidate] = true;
+                break;
+              }
             }
           }
-          if (scrollHint.style.display !== 'none') scrollHint.style.display = 'none';
+          if (!candidate) {
+            hintDismissed = {};
+            hideHint();
+            return;
+          }
+          if (hintDismissed[candidate]) { hideHint(); return; }
+          if (hintLabel !== candidate) {
+            hintLabel = candidate;
+            if (scrollHint.textContent !== candidate) scrollHint.textContent = candidate;
+            if (hintTimer) clearTimeout(hintTimer);
+            hintTimer = setTimeout(function () { dismissHint(candidate); }, 6000);
+          }
+          if (scrollHint.style.display !== 'block') scrollHint.style.display = 'block';
         }
         document.addEventListener('scroll', syncScrollHint, true);
         window.addEventListener('resize', syncScrollHint);
@@ -1788,15 +1898,39 @@
             '<text x="50%" y="48%" fill="#fda4af" font-family="sans-serif" font-size="28" font-weight="700" text-anchor="middle">Whole Heart</text>' +
             '<text x="50%" y="56%" fill="#94a3b8" font-family="sans-serif" font-size="20" text-anchor="middle">image unavailable offline</text></svg>');
         }, true);
-        var observer = new MutationObserver(function () {
-          labelButtons(document);
-          syncUiToggle();
-          boostEndingPortraits();
+        /* FIX-ALL11: coalesce observer work to one rAF pass and ignore
+           mutations in shell-owned nodes (live region, hint, toast,
+           toggle) — every typewriter tick / log line used to trigger
+           full-document scans (labelButtons + syncUiToggle), and the
+           shell's own writes retriggered the observer. The banner
+           anchor stays synchronous (FIX-ALL3 no-flash). */
+        var syncQueued = false;
+        function queueSync() {
+          if (syncQueued) return;
+          syncQueued = true;
+          requestAnimationFrame(function () {
+            syncQueued = false;
+            labelButtons(document);
+            syncUiToggle();
+            boostEndingPortraits();
+            syncShellLayout();
+            syncScrollHint();
+            var dialogue = document.querySelector('.wh-dialogue-text');
+            if (dialogue) announce(dialogue.textContent);
+          });
+        }
+        var observer = new MutationObserver(function (mutations) {
+          var relevant = false;
+          for (var i = 0; i < mutations.length; i++) {
+            var t = mutations[i].target;
+            var el = t && t.nodeType === 1 ? t : t && t.parentElement;
+            if (el && el.closest && el.closest('#wh-live, #wh-scroll-hint, #wh-locked-toast, #wh-ui-toggle')) continue;
+            relevant = true;
+            break;
+          }
+          if (!relevant) return;
           syncBanner(); /* FIX-ALL3: synchronous, before paint — no 1-frame flash */
-          syncShellLayout(); /* FIX-ALL4 */
-          syncScrollHint(); /* FIX-ALL6 */
-          var dialogue = document.querySelector('.wh-dialogue-text');
-          if (dialogue) announce(dialogue.textContent);
+          queueSync();
         });
         observer.observe(document.body, { childList: true, subtree: true, characterData: true });
         labelButtons(document);
@@ -1862,7 +1996,17 @@
           st.lastText = text;
           if (st.pinned && grew) el.scrollTop = el.scrollHeight;
         }
+        var followQueued = false;
         var obs = new MutationObserver(function () {
+          /* FIX-ALL11: one follow pass per frame, not per mutation. */
+          if (followQueued) return;
+          followQueued = true;
+          requestAnimationFrame(function () {
+            followQueued = false;
+            runFollow();
+          });
+        });
+        function runFollow() {
           follow(document.querySelector('.wh-dialogue-text'));
           follow(document.querySelector('.wh-battle > div:last-child > div:first-child'));
           var stack = document.querySelector('.wh-dialogue > div:last-child');
@@ -1876,7 +2020,7 @@
               if (st.pinned && grew2) stack.scrollTop = stack.scrollHeight;
             }
           }
-        });
+        }
         obs.observe(document.body, { childList: true, subtree: true, characterData: true });
       })();
     </script>
