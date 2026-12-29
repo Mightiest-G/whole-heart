@@ -1505,8 +1505,37 @@
       .wh-banner-slim h4 { font-size: 12.5px !important; line-height: 1.2; }
       .wh-banner-slim > div { padding: 5px 9px !important; }
 
+
+      /* ===== FIX-ALL13 2026-12-29 (twelfth playtest) =====
+         320px: opponent plate edge touched the Hide-UI toggle (50px
+         lane for a 44px button at right:6 = zero clearance, plate
+         shadow under the toggle). Lane is 58px now and the dialogue
+         nameplate row reserves the same lane, so plate and toggle
+         never share pixels. */
+      @media (max-width: 360px) {
+        .wh-battle > div:first-child { margin-right: 58px; }
+        .wh-dialogue > div:has(> .wh-portrait) { padding-right: 58px; }
+        .wh-dialogue-main > div:last-child > div:first-child { margin-right: 58px; }
+        #wh-ui-toggle { right: 6px; width: 44px; }
+      }
+      /* Short landscape: fighters ride higher (waists clear the
+         log/actions stack), the log caps shorter and scrolls, and
+         dialogue gives its height to choices instead of portrait. */
+      @media (max-height: 500px) and (min-aspect-ratio: 1/1) {
+        html.wh-battle-open .wh-play-area > canvas { transform: translateY(-22px); }
+        .wh-battle > div:last-child > div:first-child {
+          max-height: 72px; min-height: 40px; font-size: 10px;
+        }
+        .wh-battle > div:first-child > div { padding: 3px 7px !important; }
+        .wh-dialogue-main > div:has(> .wh-portrait) { max-height: 64px; }
+        .wh-dialogue-text { max-height: min(15dvh, 4.5rem); }
+        .wh-dialogue-main > div:last-child > div:nth-child(2) {
+          max-height: 32dvh; overflow-y: auto;
+          scrollbar-gutter: stable; overscroll-behavior: contain;
+        }
+      }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall12-20261229"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall13-20261229"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -1647,7 +1676,22 @@
           'dumbbell': 'Training', 'bookmark-check': 'Saved',
           'sparkles': 'Special move', 'clock': 'Time',
           'alert-triangle': 'Warning', 'skull': 'Danger',
-          'smile': 'Happy', 'frown': 'Sad'
+          'smile': 'Happy', 'frown': 'Sad',
+          'volume': 'Sound', 'headphones': 'Audio', 'settings': 'Settings',
+          'shopping-cart': 'Corner store', 'store': 'Corner store',
+          'coins': 'Money', 'map': 'Venue', 'users': 'Characters',
+          'swords': 'Arena mode', 'sword': 'Arena mode',
+          'message-circle': 'Dialogue', 'info': 'Details',
+          'help-circle': 'Help', 'circle-help': 'Help', 'star': 'Favourite',
+          'gem': 'Reward', 'backpack': 'Items', 'scroll': 'Codex',
+          'wand-2': 'Special move', 'wand-sparkles': 'Special move',
+          'mic': 'Voice', 'mic-off': 'Voice off', 'pause': 'Pause',
+          'skip-forward': 'Skip ahead', 'rewind': 'Back', 'home': 'Title screen',
+          'user': 'Character', 'medal': 'Reward', 'crown': 'Champion',
+          'hammer': 'Training', 'book': 'Chapter select',
+          'library': 'Codex', 'film': 'Cutscene', 'image': 'Gallery',
+          'list': 'List', 'layout-grid': 'Gallery', 'grid': 'Gallery',
+          'rotate-ccw': 'Restart', 'log-out': 'Exit', 'door-open': 'Exit'
         };
         function labelButtons(root) {
           var buttons = root.querySelectorAll ? root.querySelectorAll('button') : [];
@@ -1664,6 +1708,15 @@
               var base = (btn.getAttribute('title') || text.replace(/\b(ON|OFF)\b/g, '')).replace(/\s+/g, ' ').trim();
               var label = base + ' — currently ' + state;
               if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+              return;
+            }
+            /* FIX-ALL13: ending-header Autoplay pill — state was
+               colour-only (amber fill), no aria-pressed/label. */
+            if (text === 'Autoplay') {
+              var apOn = /bg-amber-500/.test(btn.className || '');
+              if (btn.getAttribute('aria-pressed') !== String(apOn)) btn.setAttribute('aria-pressed', String(apOn));
+              var apLabel = 'Autoplay ending cutscene — currently ' + (apOn ? 'ON' : 'OFF');
+              if (btn.getAttribute('aria-label') !== apLabel) btn.setAttribute('aria-label', apLabel);
               return;
             }
             var title = btn.getAttribute('title');
@@ -1705,7 +1758,38 @@
             card.setAttribute('tabindex', '0');
             card.setAttribute('aria-label', text);
           });
+          /* FIX-ALL13: ending choices (6-7 listed) get position in
+             their label — screen-reader users heard seven similar
+             ending names with no sense of place in the list.
+             Locked choices already carry their reason; append the
+             position to both. */
+          var well = root.querySelector ? root.querySelector(
+            '.wh-dialogue-main > div:last-child > div:nth-child(2)') : null;
+          if (well) {
+            var choices = well.querySelectorAll(':scope > button');
+            if (choices.length >= 6) {
+              choices.forEach(function (btn, i) {
+                var base = btn.getAttribute('aria-label') ||
+                  (btn.textContent || '').replace(/\s+/g, ' ').trim();
+                base = base.replace(/ \(choice \d+ of \d+\)$/, '');
+                var labelled = base + ' (choice ' + (i + 1) + ' of ' + choices.length + ')';
+                if (btn.getAttribute('aria-label') !== labelled) btn.setAttribute('aria-label', labelled);
+              });
+            }
+          }
         }
+        /* FIX-ALL13: tabbing through the swipeable header (and the
+           choices well) landed focus on off-screen buttons — the
+           focus ring was invisible and Enter felt like a guess.
+           Focus now scrolls its button into view inside its row. */
+        document.addEventListener('focusin', function (e) {
+          var t = e.target;
+          if (!t || t.tagName !== 'BUTTON') return;
+          if (t.closest && (t.closest('#root header') ||
+              t.closest('.wh-dialogue-main > div:last-child > div:nth-child(2)'))) {
+            try { t.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (err) {}
+          }
+        });
         document.addEventListener('keydown', function (e) {
           if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
           if (e.key !== 'Enter' && e.key !== ' ') return;
