@@ -1,5 +1,5 @@
 {
- "name": "Whole Heart \u2014 Tournament Heart \u2022 Book One",
+ "name": "Whole Heart — Tournament Heart • Book One",
  "short_name": "Whole Heart",
  "start_url": ".",
  "scope": ".",
@@ -13,5 +13,7 @@
    "type": "image/webp",
    "purpose": "any"
   }
- ]
+ ],
+ "id": "./",
+ "description": "Whole Heart — Tournament Heart, Book One. A story fighting game: Joe, judo, and the tournament that changes everything."
 }

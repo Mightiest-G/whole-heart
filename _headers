@@ -1,9 +1,17 @@
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-/assets/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/assets/images/*
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=604800
+/assets/audio/*
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=604800
+/assets/game-ui3.js
+  Cache-Control: public, max-age=0, must-revalidate
+/assets/game.css
+  Cache-Control: public, max-age=0, must-revalidate
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
 /sw.js
+  Cache-Control: public, max-age=0, must-revalidate
+/manifest.webmanifest
   Cache-Control: public, max-age=0, must-revalidate
