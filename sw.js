@@ -1,4 +1,4 @@
-/* Whole Heart service worker — FIX-ALL11 (v7).
+/* Whole Heart service worker — FIX-ALL12 (v8).
    Shell: precached, protected from pruning; uncached offline images
    get an SVG placeholder; offline JS/CSS always resolves a real 504
    (never respondWith(undefined)) for the boot watchdog.
@@ -18,7 +18,7 @@
    waitUntil; a quota error prunes half the cache and retries once.
    HTML/JS/CSS stay network-first so a new deploy is never stuck
    behind a stale shell; video/cross-origin never cache. */
-const C = 'whole-heart-v7';
+const C = 'whole-heart-v8'; // FIX-ALL12: drop v7 so the old shell cannot linger
 const AUDIO_CACHE = 'whole-heart-audio-v1';
 const MAX_RUNTIME = 80;
 const MAX_RUNTIME_BYTES = 40 * 1024 * 1024;

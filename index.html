@@ -1465,8 +1465,48 @@
          the shell script; it must receive the tap. */
       #wh-scroll-hint { pointer-events: auto; cursor: pointer; }
 
+      /* ===== FIX-ALL12 2026-12-29 (eleventh playtest) =====
+         320px battle: HP and STA text collided inside the player panel
+         ("HP: 150/150STA: 110/110" overlapped) — the two panels split
+         the row evenly but only the player panel carries two numbers.
+         The player panel now takes the wider share, the opponent the
+         narrower, and the HP/STA row wraps with a real gap instead of
+         nowrap-colliding at any value length. */
+      @media (max-width: 360px) {
+        .wh-battle > div:first-child { gap: 5px; }
+        .wh-battle > div:first-child > div:first-child { flex: 1.18 1 0; min-width: 0; }
+        .wh-battle > div:first-child > div:last-child { flex: 0.82 1 0; min-width: 0; }
+        .wh-battle > div:first-child > div:first-child > div:nth-child(4) {
+          flex-wrap: wrap; column-gap: 8px; row-gap: 0;
+        }
+        .wh-battle > div:first-child > div:first-child > div:nth-child(4) span {
+          font-size: 9.5px !important; white-space: nowrap;
+        }
+        .wh-battle > div:first-child > div:last-child > div:nth-child(3) span {
+          font-size: 9.5px !important; white-space: nowrap;
+        }
+      }
+      /* Hide UI: the portrait itself must stay — the old rule hid the
+         whole dialogue portrait row, so Dante (and every speaker)
+         vanished with the panels, leaving an empty room. Only the
+         portrait's badges/labels hide now; the character stays. */
+      html.wh-ui-hidden .wh-dialogue-main > div:first-child { display: flex !important; }
+      html.wh-ui-hidden .wh-portrait [class*="absolute"] { display: none !important; }
+      /* Banner: shell script caps the banner card to the measured gap
+         between the stat row and the match log (short landscape the
+         banner used to sit on the stat panels). It scrolls inside
+         that cap instead of covering HP/STA or the log. */
+      .wh-banner > div { overflow-y: auto; scrollbar-width: none; }
+      .wh-banner > div::-webkit-scrollbar { display: none; }
+      /* Slim banner when the stat-to-log gap is short: title + damage
+         stay, the flavour line steps aside (it is in the log too). */
+      .wh-banner-slim p { display: none !important; }
+      .wh-banner-slim > div > div:first-child > div:first-child { display: none !important; }
+      .wh-banner-slim h4 { font-size: 12.5px !important; line-height: 1.2; }
+      .wh-banner-slim > div { padding: 5px 9px !important; }
+
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall11-20261229"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall12-20261229"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -1769,6 +1809,24 @@
             var logRect = log.getBoundingClientRect();
             var bh = banner.getBoundingClientRect().height;
             if (logRect.top > bh + 16) top = Math.max(8, logRect.top - bh - 8);
+            /* FIX-ALL12: on short landscape (568x320) anchoring above
+               the log put the banner ON the stat panels (30px over
+               HP/STA). The banner now lives strictly in the measured
+               gap between the stat row's bottom and the log's top:
+               capped to that gap (scrolling inside) and never above
+               the stat row, never over the log. */
+            var statBottom = rect && rect.height ? rect.bottom : 0;
+            var gap = logRect.top - statBottom - 16;
+            var inner = banner.firstElementChild;
+            banner.classList.toggle('wh-banner-slim', gap > 0 && gap < 56);
+            if (inner && gap > 0) {
+              inner.style.setProperty('max-height',
+                Math.max(28, Math.min(gap, 72)) + 'px', 'important');
+            }
+            var bhGap = banner.getBoundingClientRect().height || bh;
+            top = Math.max(statBottom + 8,
+              Math.min(top, logRect.top - bhGap - 8));
+            if (top < statBottom + 8) top = statBottom + 8;
           }
           /* FIX-ALL11: never anchor off the bottom/top edge on short
              or 320px screens. */
@@ -1849,24 +1907,33 @@
         function syncScrollHint() {
           if (!scrollHint) return;
           var candidate = null;
-          var ctrl = document.querySelector('#root header > div:nth-child(3)');
-          if (ctrl && ctrl.scrollWidth > ctrl.clientWidth + 24 &&
-              ctrl.scrollLeft + ctrl.clientWidth < ctrl.scrollWidth - 24) {
-            candidate = '◀ Swipe header for more controls ▶';
-            if (ctrl.scrollLeft > 24) hintDismissed[candidate] = true;
-          } else {
-            var wells = [
-              { el: document.querySelector('.wh-arena-scroll'), label: '▼ Scroll for venues & Enter Arena' },
-              { el: document.querySelector('.wh-dialogue-main > div:last-child > div:nth-child(2)'), label: '▼ More choices — scroll' }
-            ];
-            for (var i = 0; i < wells.length; i++) {
-              var el = wells[i].el;
-              if (el && el.scrollHeight > el.clientHeight + 24 &&
-                  el.scrollTop + el.clientHeight < el.scrollHeight - 24) {
-                candidate = wells[i].label;
-                if (el.scrollTop > 24) hintDismissed[candidate] = true;
-                break;
-              }
+          var kind = null;
+          /* FIX-ALL12: the well the player is actually looking at wins.
+             The header pill used to outrank the Arena/choices wells, so
+             "Swipe header" sat on the Arena ENTER footer while the
+             venues went unhinted. Header hint is last, and never in
+             battle or over a modal. */
+          var wells = [
+            { el: document.querySelector('.wh-arena-scroll'), label: '▼ Scroll for venues & Enter Arena', kind: 'arena' },
+            { el: document.querySelector('.wh-dialogue-main > div:last-child > div:nth-child(2)'), label: '▼ More choices — scroll', kind: 'choices' }
+          ];
+          for (var i = 0; i < wells.length; i++) {
+            var el = wells[i].el;
+            if (el && el.scrollHeight > el.clientHeight + 24 &&
+                el.scrollTop + el.clientHeight < el.scrollHeight - 24) {
+              candidate = wells[i].label;
+              kind = wells[i].kind;
+              if (el.scrollTop > 24) hintDismissed[candidate] = true;
+              break;
+            }
+          }
+          if (!candidate && !document.querySelector('.wh-battle, .wh-arena-modal')) {
+            var ctrl = document.querySelector('#root header > div:nth-child(3)');
+            if (ctrl && ctrl.scrollWidth > ctrl.clientWidth + 24 &&
+                ctrl.scrollLeft + ctrl.clientWidth < ctrl.scrollWidth - 24) {
+              candidate = '◀ Swipe header for more controls ▶';
+              kind = 'header';
+              if (ctrl.scrollLeft > 24) hintDismissed[candidate] = true;
             }
           }
           if (!candidate) {
@@ -1880,6 +1947,37 @@
             if (scrollHint.textContent !== candidate) scrollHint.textContent = candidate;
             if (hintTimer) clearTimeout(hintTimer);
             hintTimer = setTimeout(function () { dismissHint(candidate); }, 6000);
+          }
+          /* FIX-ALL12: the pill used to pin to the bottom-right corner,
+             covering the dialogue footer ("Reading dialogue… / Tap to
+             advance"), the Arena ENTER footer and the last choice.
+             It now anchors beside the thing it describes: the header
+             pill sits just under the header on the left (clear of the
+             Hide-UI lane on the right), the Arena pill sits just
+             above the modal footer, and the choices pill sits inside
+             the bottom of the choices well. Never on a footer. */
+          var st = scrollHint.style;
+          st.left = 'auto'; st.right = '10px'; st.top = 'auto';
+          st.bottom = 'calc(10px + env(safe-area-inset-bottom, 0px))';
+          if (kind === 'header') {
+            var header = document.querySelector('#root header');
+            var hb = header ? header.getBoundingClientRect().bottom : 52;
+            st.left = '10px'; st.right = 'auto';
+            st.top = Math.round(hb + 6) + 'px'; st.bottom = 'auto';
+          } else if (kind === 'arena') {
+            var modal = document.querySelector('.wh-arena-modal');
+            var foot = modal ? modal.lastElementChild : null;
+            if (foot) {
+              var ft = foot.getBoundingClientRect().top;
+              st.bottom = Math.max(10, Math.round(window.innerHeight - ft + 8)) + 'px';
+            }
+          } else if (kind === 'choices') {
+            var well = document.querySelector(
+              '.wh-dialogue-main > div:last-child > div:nth-child(2)');
+            if (well) {
+              var wb = well.getBoundingClientRect().bottom;
+              st.bottom = Math.max(10, Math.round(window.innerHeight - wb + 8)) + 'px';
+            }
           }
           if (scrollHint.style.display !== 'block') scrollHint.style.display = 'block';
         }
@@ -1914,6 +2012,7 @@
             syncUiToggle();
             boostEndingPortraits();
             syncShellLayout();
+            syncBanner();
             syncScrollHint();
             var dialogue = document.querySelector('.wh-dialogue-text');
             if (dialogue) announce(dialogue.textContent);
