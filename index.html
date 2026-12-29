@@ -1337,8 +1337,86 @@
           overflow-wrap: anywhere; min-width: 0;
         }
       }
+      /* ===== FIX-ALL10 2026-12-29 (ninth playtest) =====
+         Header controls (Arena/Stats/Shop/Codex/Jukebox/TTS/Menu) could
+         still run off the right edge on phones: the controls group was
+         width:100% + space-between with unshrinkable icon+label buttons.
+         Now the controls are ONE 44px swipeable row with a fade + hint
+         pill (portrait), wrapping only where there is room; the header
+         itself can never exceed the viewport. Battle at 320px: banner
+         and stat panels compact so banner/fighters/log stop stacking.
+         Hide UI toggle gets its own lane: battle stat row and dialogue
+         portrait row reserve right-side space so it never sits on the
+         opponent panel or Dante's portrait (390px). */
+      #root header { max-width: 100vw; box-sizing: border-box; }
+      #root header > div { min-width: 0; max-width: 100%; }
+      @media (max-width: 767px) {
+        #root header > div:nth-child(3) {
+          order: 3; width: 100%; flex-wrap: nowrap !important;
+          justify-content: flex-start !important; gap: 6px !important;
+          overflow-x: auto; overflow-y: hidden;
+          -webkit-overflow-scrolling: touch; scrollbar-width: none;
+          padding: 2px 18px 2px 2px; box-sizing: border-box;
+          mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+          -webkit-mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+        }
+        #root header > div:nth-child(3)::-webkit-scrollbar { display: none; }
+        #root header > div:nth-child(3) > * { flex: 0 0 auto; }
+        #root header > div:nth-child(3) button {
+          min-height: 44px; min-width: 44px; white-space: nowrap;
+        }
+        #root header > div:first-child {
+          flex-wrap: wrap !important; justify-content: center !important;
+          width: 100%;
+        }
+        /* Hide-UI lane: reserve the toggle's 50px column. */
+        .wh-battle > div:first-child { margin-right: 54px; }
+        .wh-dialogue > div:has(> .wh-portrait) { padding-right: 54px; }
+        #wh-ui-toggle { width: 44px; min-height: 48px; }
+      }
+      @media (min-width: 768px) and (max-width: 1400px) {
+        #root header > div:nth-child(3) {
+          flex-wrap: wrap !important; justify-content: center !important;
+          max-width: 100%;
+        }
+        #root header > div:nth-child(3) button { min-height: 44px; }
+      }
+      /* Short landscape: header stays one 52px row (FIX-ALL9); the
+         controls group scrolls inside it instead of pushing Menu/TTS
+         off-screen or wrapping the header taller over the stage. */
+      @media (max-height: 500px) {
+        #root header > div:nth-child(3) {
+          flex: 1 1 auto; min-width: 0; flex-wrap: nowrap !important;
+          overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+          justify-content: flex-start !important;
+          mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+          -webkit-mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+        }
+        #root header > div:nth-child(3)::-webkit-scrollbar { display: none; }
+        #root header > div:nth-child(3) > * { flex: 0 0 auto; }
+        #root header > div:nth-child(3) button { min-height: 44px; min-width: 44px; }
+        .wh-battle > div:first-child { margin-right: 54px; }
+      }
+      /* 320px battle: banner slim (no icon, capped + scrolls), stat
+         panels and log compact — fighters keep a clear middle band. */
+      @media (max-width: 360px) {
+        .wh-banner { width: calc(100vw - 16px) !important; max-width: calc(100vw - 16px); }
+        .wh-banner > div { padding: 6px 8px !important; gap: 6px; max-height: 86px; overflow-y: auto; }
+        .wh-banner [class*="w-12"] { display: none !important; }
+        .wh-banner h4 { font-size: 12.5px !important; line-height: 1.25; }
+        .wh-banner p { font-size: 10.5px !important; line-height: 1.3; }
+        .wh-battle { padding-left: 6px !important; padding-right: 6px !important; }
+        .wh-battle > div:first-child { gap: 6px; margin-right: 50px; }
+        .wh-battle > div:first-child > div { padding: 6px 7px !important; }
+        .wh-battle > div:first-child span { font-size: 10px; line-height: 1.25; }
+        .wh-battle > div:last-child > div:first-child { max-height: 72px; }
+        .wh-battle > div:last-child button { min-height: 44px; font-size: 9.5px !important; }
+        #root header span { font-size: 10px; }
+        .wh-dialogue > div:has(> .wh-portrait) { padding-right: 50px; }
+      }
+
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall9-20261229"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall10-20261229"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -1668,6 +1746,16 @@
         var scrollHint = document.getElementById('wh-scroll-hint');
         function syncScrollHint() {
           if (!scrollHint) return;
+          /* FIX-ALL10: header controls swipe row — hint while more
+             controls (Jukebox/TTS/Menu) sit off the right edge. */
+          var ctrl = document.querySelector('#root header > div:nth-child(3)');
+          if (ctrl && ctrl.scrollWidth > ctrl.clientWidth + 24 &&
+              ctrl.scrollLeft + ctrl.clientWidth < ctrl.scrollWidth - 24) {
+            var cl = '◀ Swipe header for more controls ▶';
+            if (scrollHint.textContent !== cl) scrollHint.textContent = cl;
+            if (scrollHint.style.display !== 'block') scrollHint.style.display = 'block';
+            return;
+          }
           var wells = [
             { el: document.querySelector('.wh-arena-scroll'), label: '▼ Scroll for venues & Enter Arena' },
             { el: document.querySelector('.wh-dialogue-main > div:last-child > div:nth-child(2)'), label: '▼ More choices — scroll' }
@@ -1734,6 +1822,62 @@
         }
         window.__whBootFailed = bootFailed;
         setTimeout(bootFailed, 30000);
+      })();
+    </script>
+    <script>
+      /* FIX-ALL10: dialogue (and battle log) autoscroll — new lines
+         scroll into view, but never fight the player: if they have
+         scrolled up to re-read, stay put until they return to the
+         bottom. Pinned state is per scroll well, reset when a new
+         well mounts (new scene/battle starts pinned). */
+      (function () {
+        var wells = new WeakMap();
+        function isWell(el) {
+          return el && el.classList && (el.classList.contains('wh-dialogue-text') ||
+            (el.parentElement && el.parentElement.classList &&
+             el.parentElement.classList.contains('wh-dialogue') &&
+             el === el.parentElement.lastElementChild) ||
+            (el.parentElement && el.parentElement.parentElement &&
+             el.parentElement.parentElement.classList &&
+             el.parentElement.parentElement.classList.contains('wh-battle') &&
+             el === el.parentElement.firstElementChild));
+        }
+        function state(el) {
+          var st = wells.get(el);
+          if (!st) { st = { pinned: true, lastText: '' }; wells.set(el, st); }
+          return st;
+        }
+        document.addEventListener('scroll', function (e) {
+          var el = e.target;
+          if (!isWell(el) || !el.scrollHeight) return;
+          var st = state(el);
+          st.pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 48;
+        }, true);
+        function follow(el) {
+          if (!el || el.scrollHeight <= el.clientHeight + 4) return;
+          var st = state(el);
+          var text = el.textContent || '';
+          if (text === st.lastText) return;
+          var grew = text.length >= st.lastText.length;
+          st.lastText = text;
+          if (st.pinned && grew) el.scrollTop = el.scrollHeight;
+        }
+        var obs = new MutationObserver(function () {
+          follow(document.querySelector('.wh-dialogue-text'));
+          follow(document.querySelector('.wh-battle > div:last-child > div:first-child'));
+          var stack = document.querySelector('.wh-dialogue > div:last-child');
+          if (stack && stack.scrollHeight > stack.clientHeight + 4 &&
+              stack.querySelector('.wh-dialogue-text')) {
+            var st = state(stack);
+            var t = stack.textContent || '';
+            if (t !== st.lastText) {
+              var grew2 = t.length >= st.lastText.length;
+              st.lastText = t;
+              if (st.pinned && grew2) stack.scrollTop = stack.scrollHeight;
+            }
+          }
+        });
+        obs.observe(document.body, { childList: true, subtree: true, characterData: true });
       })();
     </script>
     <script src="assets/game-ui3.js" onerror="window.__whBootFailed && window.__whBootFailed()"></script>
