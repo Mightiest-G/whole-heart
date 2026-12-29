@@ -1,20 +1,29 @@
-/* Whole Heart service worker — FIX-ALL6.
-   v1 cached every GET forever (~84 MB of images/audio, never pruned).
-   v2: precache only the app shell, runtime-cache only same-origin
-   images/css/js, cap the cache and prune oldest entries, never cache
-   audio/video/range/cross-origin/error responses. HTML/JS/CSS are
-   network-first so a new deploy is never stuck behind a stale shell. */
-const C = 'whole-heart-v2';
-const MAX_ENTRIES = 80;
+/* Whole Heart service worker — FIX-ALL7.
+   v2 pruned oldest-first across the WHOLE cache, so after ~80 runtime
+   images the precached shell itself (index/game-ui3/css) was evicted
+   and offline reload broke. v3: shell entries are protected and never
+   pruned; only runtime entries count toward the cap. Uncached images
+   requested offline get an SVG placeholder instead of a broken glyph.
+   HTML/JS/CSS stay network-first so a new deploy is never stuck
+   behind a stale shell; audio/video/range/cross-origin never cache. */
+const C = 'whole-heart-v3';
+const MAX_RUNTIME = 80;
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon.webp',
   './assets/game.css', './assets/game-ui3.js', './assets/playground-fake-Z6XguAN4.js'];
+const SHELL_URLS = new Set(SHELL.map(p => new URL(p, self.location.href).href));
 const CACHEABLE = /\.(?:webp|png|jpg|jpeg|gif|svg|css|js|webmanifest)$/i;
 const NETWORK_FIRST = /(?:\.html|\.js|\.css|\.webmanifest)$/i;
+const IMAGE = /\.(?:webp|png|jpg|jpeg|gif|svg)$/i;
+const PLACEHOLDER = '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512">' +
+  '<rect width="100%" height="100%" fill="#0f172a"/>' +
+  '<text x="50%" y="48%" fill="#fda4af" font-family="sans-serif" font-size="28" font-weight="700" text-anchor="middle">Whole Heart</text>' +
+  '<text x="50%" y="56%" fill="#94a3b8" font-family="sans-serif" font-size="20" text-anchor="middle">image unavailable offline</text></svg>';
 
 async function prune(cache) {
   const keys = await cache.keys();
-  const excess = keys.length - MAX_ENTRIES;
-  for (let i = 0; i < excess; i++) await cache.delete(keys[i]);
+  const runtime = keys.filter(req => !SHELL_URLS.has(req.url));
+  const excess = runtime.length - MAX_RUNTIME;
+  for (let i = 0; i < excess; i++) await cache.delete(runtime[i]);
 }
 
 self.addEventListener('install', e => {
@@ -42,7 +51,10 @@ self.addEventListener('fetch', e => {
       fetch(req).then(r => {
         if (r.ok) { const cp = r.clone(); caches.open(C).then(c => c.put('./index.html', cp)); }
         return r;
-      }).catch(() => caches.match('./index.html'))
+      }).catch(async () =>
+        (await caches.match('./index.html')) ||
+        new Response('<!doctype html><title>Whole Heart</title><p>Offline — reconnect once to finish installing Whole Heart.</p>',
+          { headers: { 'Content-Type': 'text/html; charset=utf-8' } }))
     );
     return;
   }
@@ -62,7 +74,8 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  /* Images: cache-first, capped/pruned so the cache cannot grow unbounded. */
+  /* Images: cache-first, runtime-capped (shell protected), offline
+     placeholder for anything never cached. */
   e.respondWith(
     caches.match(req).then(hit => hit || fetch(req).then(r => {
       if (r.ok && r.type === 'basic') {
@@ -70,6 +83,8 @@ self.addEventListener('fetch', e => {
         caches.open(C).then(async c => { await c.put(req, cp); await prune(c); });
       }
       return r;
-    }))
+    }).catch(() => IMAGE.test(url.pathname)
+      ? new Response(PLACEHOLDER, { headers: { 'Content-Type': 'image/svg+xml' } })
+      : new Response('', { status: 504, statusText: 'Offline' })))
   );
 });
