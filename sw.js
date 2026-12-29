@@ -1,4 +1,4 @@
-/* Whole Heart service worker — FIX-ALL8 (v4).
+/* Whole Heart service worker — FIX-ALL9 (v5).
    v3 protected the precached shell from pruning and gave uncached
    offline images an SVG placeholder. v4 fixes the remaining holes:
    - Offline JS/CSS: the network-first catch could resolve
@@ -14,7 +14,7 @@
      prunes half the runtime cache and retries once.
    HTML/JS/CSS stay network-first so a new deploy is never stuck
    behind a stale shell; audio/video/range/cross-origin never cache. */
-const C = 'whole-heart-v4';
+const C = 'whole-heart-v5';
 const MAX_RUNTIME = 64;
 const MAX_RUNTIME_BYTES = 28 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;

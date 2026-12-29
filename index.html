@@ -1161,8 +1161,184 @@
         .wh-battle > div:first-child span { font-size: 10px; }
         .wh-battle > div:last-child > div:first-child { min-height: 52px; max-height: 92px; }
       }
+
+      /* ===== FIX-ALL9 2026-12-29 (eighth playtest) =====
+         Defense-only battles add a THIRD child (the DEFENSE ONLY banner)
+         between the match log and the action grid. The shell layout was
+         written for two children, so at <=740px wide / short screens the
+         banner (w-full) took a full row of the side-by-side stack and
+         pushed the action grid off the right/bottom edge, and long move
+         names ("Brawler's Wild Haymaker [1]") forced grid tracks wider
+         than the screen (grid items default to min-content). Fixes:
+         the banner overlays above the bottom stack instead of taking
+         layout space, grid tracks are minmax(0,1fr) with wrapping
+         labels, the stat-panel row can never shrink/clip (the log
+         shrinks and scrolls instead), and the title/dialogue/portrait/
+         mood-badge clips at small sizes get caps + internal scroll. */
+
+      /* Battle frame: stat panels keep their natural height — never
+         clipped by the header or squeezed by the bottom stack. The
+         bottom stack is the only part that gives height back. */
+      .wh-battle { min-height: 0; }
+      .wh-battle > div:first-child { flex: 0 0 auto; min-width: 0; }
+      .wh-battle > div:first-child > div { min-width: 0; }
+      .wh-battle > div:last-child {
+        position: relative; flex: 0 1 auto; min-height: 0; min-width: 0;
+        max-width: 100%;
+      }
+      /* Match log: shrinks + scrolls, header row stays pinned, long
+         words wrap instead of clipping at the panel edge. */
+      .wh-battle > div:last-child > div:first-child {
+        min-height: 0; min-width: 0; overflow-y: auto !important;
+        overflow-wrap: anywhere; scrollbar-width: thin;
+        scrollbar-color: rgba(244,63,94,.75) transparent;
+        overscroll-behavior: contain;
+      }
+      .wh-battle > div:last-child > div:first-child > div:first-child {
+        position: sticky; top: -10px; z-index: 1;
+        background: rgba(2, 6, 23, 0.96); padding-top: 2px;
+      }
+      /* Action panel + grid: tracks can shrink below label length. */
+      .wh-battle > div:last-child > div:last-child {
+        min-width: 0; flex: 0 1 auto;
+      }
+      .wh-battle > div:last-child > div:last-child > div {
+        grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+        min-width: 0;
+      }
+      .wh-battle > div:last-child button {
+        min-width: 0 !important; overflow-wrap: anywhere;
+      }
+      .wh-battle > div:last-child button span {
+        min-width: 0; max-width: 100%; text-align: center;
+        overflow-wrap: anywhere; line-height: 1.15;
+      }
+      /* Defense-only banner (middle child of three): floats centred
+         just above the log/actions stack — zero layout height, so the
+         Guard button and every other action stay on screen at any
+         width/height. Text wraps inside the viewport. */
+      .wh-battle > div:last-child > div:nth-child(2):not(:last-child) {
+        position: absolute; left: 50%; transform: translateX(-50%);
+        bottom: calc(100% + 6px); z-index: 46;
+        width: max-content; max-width: min(94vw, 640px);
+        padding: 6px 12px !important; font-size: 11.5px !important;
+        line-height: 1.35; overflow-wrap: break-word;
+        box-shadow: 0 10px 28px rgba(0,0,0,0.55);
+        pointer-events: none;
+      }
+      @media (max-width: 767px) {
+        /* Column stack: log gives height back before actions move. */
+        .wh-battle > div:last-child { min-height: 0; }
+        .wh-battle > div:last-child > div:first-child {
+          flex: 0 1 auto; height: auto !important;
+          max-height: 88px; min-height: 44px;
+        }
+        .wh-battle > div:last-child > div:last-child { flex: 0 0 auto; }
+        /* Stat-panel headers: name/title/badge wrap inside the panel,
+           nothing is cut off by the panel's overflow. */
+        .wh-battle > div:first-child > div { overflow: visible; }
+        .wh-battle > div:first-child > div:first-child > div:first-child,
+        .wh-battle > div:first-child > div:last-child > div:first-child {
+          min-width: 0; max-width: 100%;
+        }
+        .wh-battle > div:first-child span {
+          max-width: 100%; overflow-wrap: anywhere;
+        }
+      }
+      @media (max-height: 500px) {
+        /* Short screens: the HUD is one 52px row (44px targets + padding)
+           so dialogue/battle pad below a KNOWN height instead of a
+           stale measured variable that let stat panels slide under it. */
+        #root header { height: 52px; box-sizing: border-box; }
+        #root header > div { align-items: center; height: 100%; }
+        .wh-dialogue, .wh-battle { padding-top: 56px !important; }
+        #wh-ui-toggle { top: 58px; }
+        #root button[aria-label="Hide UI"],
+        #root button[aria-label="Show UI"] { top: 58px !important; }
+        /* Side-by-side log/actions: log shrinks, actions keep width. */
+        .wh-battle > div:last-child > div:first-child {
+          flex: 1 1 30%; min-height: 44px;
+        }
+        .wh-battle > div:last-child > div:last-child { flex: 2 1 64%; }
+        /* Mood/affinity pills: full height, never half-clipped by the
+           one-row header's hidden vertical overflow. */
+        #root header > div:nth-child(2) > div {
+          min-height: 44px !important; align-items: center;
+        }
+      }
+      @media (max-width: 767px) and (max-height: 500px) {
+        /* The reported combo: stat panels compact but complete —
+           header row wraps, HP/STA rows stay, stat rows already step
+           aside at this height. */
+        .wh-battle > div:first-child { gap: 6px; padding-right: 50px; }
+        .wh-battle > div:first-child > div { padding: 5px 7px !important; }
+        .wh-battle > div:first-child span { font-size: 10px; line-height: 1.25; }
+      }
+
+      /* Title / victory / game-over cards: cap to the viewport and
+         scroll inside instead of clipping the title off the top and
+         the last button off the bottom on short screens. */
+      #root div:has(> h1) {
+        max-height: calc(100dvh - 16px); overflow-y: auto;
+        scrollbar-width: thin; overscroll-behavior: contain;
+      }
+      @media (max-height: 560px) {
+        #root div:has(> h1) { padding: 12px 16px !important; }
+        #root div:has(> h1) > h1 { font-size: 24px !important; line-height: 1.1; }
+        #root div:has(> h1) > div:first-child {
+          width: 40px !important; height: 40px !important; margin-bottom: 6px !important;
+        }
+        #root div:has(> h1) button { min-height: 44px; padding-top: 8px !important; padding-bottom: 8px !important; }
+      }
+      @media (max-width: 480px) {
+        #root div:has(> h1) { max-width: calc(100vw - 16px); }
+        #root div:has(> h1) > h1 { overflow-wrap: break-word; }
+      }
+
+      /* Dialogue at small sizes: the portrait band flexes (never a
+         fixed height that pushes the box off the bottom), the stack
+         scrolls internally, nameplate/mood badges wrap, and portrait
+         badges stay inside the card. */
+      .wh-dialogue { min-height: 0; }
+      .wh-dialogue > div:has(> .wh-portrait) { min-height: 0; overflow: visible; }
+      .wh-dialogue > div:last-child { min-width: 0; }
+      .wh-dialogue-main > div:last-child > div:first-child { min-width: 0; }
+      .wh-dialogue-main > div:last-child > div:first-child > div:first-child {
+        flex-wrap: wrap; row-gap: 2px; min-width: 0; max-width: 100%;
+      }
+      .wh-dialogue-main > div:last-child > div:first-child span {
+        max-width: 100%; overflow-wrap: anywhere;
+      }
+      .wh-dialogue-text p { overflow-wrap: break-word; }
+      @media (max-height: 500px) {
+        .wh-dialogue-main:has(> div:last-child > div:nth-child(2) > button)
+          > div:has(> .wh-portrait) {
+          flex: 1 1 auto; height: auto; min-height: 40px;
+          max-height: 84px;
+        }
+        .wh-dialogue > div:last-child { max-height: none !important; }
+        .wh-dialogue-main > div:last-child > div:nth-child(2) { min-height: 44px; }
+      }
+      @media (max-width: 767px) {
+        /* Portrait badges (name / expression-mood / modifier) wrap
+           inside the card instead of clipping at its edges. */
+        .wh-portrait [class*="absolute"] { max-width: calc(100% - 8px); }
+        .wh-portrait [class*="absolute"] > div,
+        .wh-portrait [class*="absolute"] span {
+          max-width: 100%; overflow-wrap: anywhere;
+          white-space: normal !important;
+        }
+        /* Choice buttons: bonus chips wrap under long choice text
+           instead of squeezing it off the card. */
+        .wh-dialogue-main > div:last-child > div:nth-child(2) button {
+          flex-wrap: wrap; row-gap: 4px; min-width: 0;
+        }
+        .wh-dialogue-main > div:last-child > div:nth-child(2) button span {
+          overflow-wrap: anywhere; min-width: 0;
+        }
+      }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall8-20261229"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall9-20261229"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -1477,6 +1653,12 @@
         }
         window.addEventListener('resize', syncShellLayout);
         window.addEventListener('orientationchange', syncShellLayout);
+        /* FIX-ALL9: re-measure after load/fonts/mobile URL-bar resize so
+           --wh-header-h never stays at a stale title-screen value that
+           slides stat panels under the HUD. */
+        window.addEventListener('load', syncShellLayout);
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', syncShellLayout);
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncShellLayout);
         window.addEventListener('resize', syncBanner);
         window.addEventListener('orientationchange', syncBanner);
 
