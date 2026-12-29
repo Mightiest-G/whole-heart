@@ -1,0 +1,1253 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
+         lives outside the artifact's routes and 404s. -->
+    <link rel="icon" href="data:," />
+    <title>Whole Heart — Tournament Heart • Book One</title>
+    <link rel="stylesheet" href="assets/game.css" />
+    <style>
+      /* Phone tap targets: at least 32px tall. */
+      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
+
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #020617;
+        overflow: hidden;
+        overscroll-behavior: none;
+      }
+      #root { width: 100%; height: 100%; }
+
+      /* Boot placeholder — React replaces everything inside #root on mount. */
+      .boot {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background: radial-gradient(120% 90% at 50% 0%, #1e293b 0%, #020617 62%);
+        color: #e2e8f0;
+        font-family: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        text-align: center;
+        padding: 24px;
+      }
+      .boot .mark {
+        width: 54px;
+        height: 54px;
+        border-radius: 9999px;
+        border: 3px solid rgba(244, 63, 94, 0.25);
+        border-top-color: #f43f5e;
+        animation: bootspin 0.9s linear infinite;
+      }
+      .boot h1 { font-size: 20px; font-weight: 800; letter-spacing: 0.02em; margin: 6px 0 0; }
+      .boot p { font-size: 13px; color: #94a3b8; margin: 0; }
+      @keyframes bootspin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) {
+        .boot .mark { animation: none; }
+      }
+
+      /* Phone / narrow-window HUD fix (publish-shell only — game code untouched):
+         the game's top HUD bar is a single non-wrapping row ~1,380px wide, so on
+         anything narrower its Stats / Shop / Codex / Jukebox / TTS / Autoplay /
+         Menu buttons fall off the right edge of the fixed stage, unreachable.
+         Below 1400px, wrap the bar and its three groups onto centered rows so
+         every control stays on screen and tappable. Wide desktop is unchanged. */
+      @media (max-width: 1400px) {
+        #root header {
+          flex-wrap: wrap !important;
+          justify-content: center !important;
+          row-gap: 6px;
+        }
+        #root header > div {
+          flex-wrap: wrap !important;
+          justify-content: center !important;
+          row-gap: 6px;
+          min-width: 0;
+        }
+      }
+
+      /* Character visibility fix: fighters/portraits were covered by the
+         battle and dialogue UI panels (legs behind the action grid on
+         desktop, whole fighters behind panels on phones, dialogue portrait
+         sliding under the text box, tall portraits cropped by object-cover).
+         The canvas draw positions were raised/shrunk in game.js; the rules
+         below keep the overlay panels compact enough to leave a clear band
+         where the characters stand, at every size. */
+      /* Portraits must fit the band actually left for them, not just the
+         viewport: when the dialogue box grows (long text, choice buttons
+         below it) that band shrinks, and a portrait sized only by vw/vh
+         overflowed its top edge off screen. Making the portrait row a size
+         container lets the portrait shrink to the band's real height
+         (cqh). Square portrait cards may use the full band height; the
+         plain-image fallback portraits are taller than wide (up to ~1.46:1,
+         e.g. Jasmine), so their width is capped at 68cqh to keep their
+         full height inside the band too. */
+      .wh-dialogue > div:has(> .wh-portrait) { container-type: size; min-height: 0; }
+      .wh-portrait {
+        --wh-portrait-cap: min(12rem, 52vw, 44dvh);
+        width: var(--wh-portrait-cap) !important;
+        width: min(var(--wh-portrait-cap), 68cqh) !important;
+        max-width: 100%;
+        min-width: 0;
+        transform: none !important;
+      }
+      .wh-portrait:has(> .aspect-square) { width: min(var(--wh-portrait-cap), 100cqh) !important; }
+      .wh-portrait img { object-fit: contain !important; }
+      .wh-dialogue-text { max-height: 32vh; overflow-y: auto; scrollbar-width: thin; }
+      .wh-dialogue { padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) !important; }
+      .wh-battle { padding-bottom: max(1.25rem, env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) !important; }
+      @media (min-width: 640px) {
+        .wh-portrait { --wh-portrait-cap: min(15rem, 42dvh); }
+      }
+      @media (min-width: 768px) {
+        .wh-portrait { --wh-portrait-cap: min(18rem, 44dvh); }
+      }
+
+      @media (max-width: 767px) {
+        /* Compact HUD: was four tall rows (~205px) squeezing the stage. */
+        #root header { padding: 6px 8px !important; row-gap: 4px !important; column-gap: 4px; }
+        #root header > div { gap: 4px !important; row-gap: 4px !important; }
+        #root header button { min-height: 30px; padding: 2px 7px; }
+        #root header span { font-size: 11px; }
+        #root header [class*="max-w-[85px]"] { max-width: 36vw !important; }
+
+        /* Dialogue: portrait fully above the text box, badges wrap instead
+           of truncating, long text scrolls inside the box. */
+        .wh-dialogue { padding: 10px 10px max(10px, env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) !important; }
+        .wh-dialogue-text { max-height: 31vh; line-height: 1.55; }
+        .wh-portrait .truncate { white-space: normal; overflow: visible; text-overflow: clip; }
+
+        /* Battle: slim HP panels (stat rows hidden, HP/STA stay), short
+           match log, 5-wide action grid — fighters get the middle band. */
+        .wh-battle { padding: 8px 8px max(8px, env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) !important; }
+        .wh-battle > div:first-child { gap: 8px; }
+        .wh-battle > div:first-child > div {
+          flex: 1 1 0; min-width: 0; width: auto !important; padding: 8px 10px;
+        }
+        .wh-battle > div:first-child > div:first-child > *:nth-child(n+5) { display: none !important; }
+        .wh-battle > div:first-child > div:last-child > *:nth-child(4) { display: none !important; }
+        .wh-battle > div:first-child span { font-size: 11px; min-width: 0; }
+        .wh-battle > div:first-child > div:last-child > div:first-child {
+          flex-direction: column; align-items: flex-end; gap: 0;
+        }
+        .wh-battle > div:first-child > div:last-child > div:first-child > span:last-child { white-space: nowrap; }
+        .wh-battle > div:last-child { gap: 6px; }
+        .wh-battle > div:last-child > div:first-child { height: 64px !important; padding: 6px 8px; }
+        .wh-battle > div:last-child > div:last-child { padding: 8px; }
+        .wh-battle > div:last-child > div:last-child > div {
+          grid-template-columns: repeat(5, 1fr) !important; gap: 6px;
+        }
+        .wh-battle > div:last-child button {
+          padding: 6px 2px !important; font-size: 10px !important;
+          line-height: 1.15; min-height: 46px;
+        }
+        .wh-banner { top: 6px !important; }
+        .wh-banner > div { padding: 8px 10px; }
+      }
+
+      /* ===== Dynamic auto-scale (whole layout scales as one unit) =====
+         1. Fluid root size: every rem-based spacing/type step in the game
+            scales smoothly with viewport height (13px floor on short
+            screens, full 16px from ~800px tall up), instead of fixed sizes
+            that only fit one window shape.
+         2. Guaranteed portrait band: the dialogue+choices stack is capped
+            at 68% of the stage and scrolls internally, so the portrait row
+            always keeps roughly the top third — portraits shrink to that
+            band (cqh rules above) but never to a sliver, even in landscape
+            phones / split-screen / short windows.
+         3. Portrait badges are container-query driven: they scale with the
+            portrait card itself and step aside (outfit badge, then modifier
+            badge, then all) as the card gets small, so they never stack
+            over the character's face.
+         4. Short screens compact the HUD (relationship pills collapse away,
+            controls shrink) and drop secondary dialogue rows, giving the
+            height back to the characters. */
+      html {
+        font-size: clamp(13px, calc(8px + 1vh), 16px);
+        font-size: clamp(13px, calc(8px + 1dvh), 16px);
+      }
+
+      /* Portrait band: row takes all leftover height; small gap above the
+         dialogue box so the portrait never touches its seam. */
+      .wh-dialogue > div:has(> .wh-portrait) {
+        flex: 1 1 0%;
+        padding-bottom: clamp(4px, 1.2dvh, 12px);
+      }
+      /* Dialogue + choices stack: capped share of the stage, scrolls
+         inside itself; text and choices each cap and scroll too, so both
+         stay reachable without eating the portrait band. */
+      .wh-dialogue > div:last-child {
+        flex: 0 1 auto;
+        min-height: 0;
+        max-height: 68% !important;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        gap: clamp(4px, 1dvh, 8px);
+      }
+      .wh-dialogue-main > div:last-child > div:first-child {
+        padding: clamp(8px, 1.8dvh, 16px) !important;
+      }
+      .wh-dialogue-text {
+        max-height: min(30dvh, 13rem);
+        min-height: min(3.6rem, 16dvh);
+      }
+      .wh-dialogue-main > div:last-child > div:nth-child(2) {
+        max-height: min(36dvh, 16rem) !important;
+        min-height: 0;
+        flex: 0 1 auto;
+      }
+
+      /* Ending cutscene: room for the nameplate that straddles the box top
+         edge so it never overlaps the portrait's face, nameplate wraps and
+         sheds its middle (outfit) badges on narrow screens, box padding and
+         text scale with height and the text scrolls instead of growing. */
+      .wh-dialogue:not(.wh-dialogue-main) > div:last-child { margin-top: 14px; }
+      .wh-dialogue:not(.wh-dialogue-main) > div:last-child > div:first-child {
+        padding: clamp(10px, 2.2dvh, 24px) !important;
+      }
+      .wh-dialogue:not(.wh-dialogue-main) > div:last-child > div:first-child > div:first-child {
+        max-width: calc(100% - 1.5rem);
+        flex-wrap: wrap;
+        row-gap: 2px;
+      }
+      @media (max-width: 600px) {
+        .wh-dialogue:not(.wh-dialogue-main) > div:last-child > div:first-child > div:first-child
+          > *:not(:first-child):not(:last-child) { display: none !important; }
+      }
+
+      /* Portrait-card badges scale with the card (container queries). */
+      .wh-portrait { container-type: inline-size; }
+      @container (max-width: 230px) {
+        .wh-portrait [class*="absolute top-2 left-2"],
+        .wh-portrait [class*="absolute top-2 right-2"],
+        .wh-portrait [class*="absolute top-3 left-3"],
+        .wh-portrait [class*="absolute top-3 right-3"],
+        .wh-portrait [class*="absolute bottom-2 inset-x-2"] {
+          max-width: calc(100% - 10px);
+        }
+        .wh-portrait [class*="absolute top-2 left-2"] > div,
+        .wh-portrait [class*="absolute top-2 right-2"],
+        .wh-portrait [class*="absolute top-3 left-3"],
+        .wh-portrait [class*="absolute top-3 right-3"],
+        .wh-portrait [class*="absolute bottom-2 inset-x-2"] > div {
+          font-size: clamp(7px, 4.6cqi, 9px) !important;
+          padding: 0.12em 0.55em !important;
+          max-width: 100%;
+        }
+        .wh-portrait .truncate {
+          white-space: nowrap !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+        }
+      }
+      @container (max-width: 175px) {
+        /* Outfit badge is secondary — the name badge stays, face clears. */
+        .wh-portrait [class*="absolute top-2 left-2"] > div:nth-child(n+2) {
+          display: none !important;
+        }
+      }
+      @container (max-width: 215px) {
+        /* Modifier badge at the card bottom goes too (it truncated
+           mid-word at phone portrait widths); name only. */
+        .wh-portrait [class*="absolute bottom-2 inset-x-2"] { display: none !important; }
+      }
+      @container (max-width: 92px) {
+        /* Tiny portrait: no badges on the card at all — the speaker name
+           is already in the dialogue box nameplate. */
+        .wh-portrait [class*="absolute top-2 left-2"],
+        .wh-portrait [class*="absolute top-2 right-2"],
+        .wh-portrait [class*="absolute top-3 left-3"],
+        .wh-portrait [class*="absolute top-3 right-3"] { display: none !important; }
+      }
+
+      /* Battle banner rides at a fluid height instead of a fixed offset. */
+      .wh-banner { top: clamp(4px, 9dvh, 6rem) !important; }
+
+      /* Short screens (landscape phones, split-screen, short windows):
+         HUD compacts and collapses its secondary group, dialogue sheds
+         its badge row, choices/text caps tighten, battle panels slim —
+         the characters keep the middle band. */
+      @media (max-height: 560px) {
+        #root header[class*="z-[60]"] { padding: 4px 8px !important; row-gap: 3px !important; }
+        #root header[class*="z-[60]"] > div { gap: 4px !important; row-gap: 3px !important; }
+        #root header[class*="z-[60]"] > div:nth-child(2) { display: none !important; }
+        #root header[class*="z-[60]"] button { min-height: 28px; padding: 2px 6px; }
+        #root header[class*="z-[60]"] span { font-size: 11px; }
+        #root header[class*="z-[60]"] [class*="max-w-[85px]"] { max-width: 20vw !important; }
+
+        /* Ending header compacts the same way. */
+        #root header:not([class*="z-[60]"]) { padding: 6px 10px !important; }
+        #root header:not([class*="z-[60]"]) > div:first-child > div:first-child {
+          width: 30px !important; height: 30px !important; font-size: 18px;
+        }
+        #root header:not([class*="z-[60]"]) h1 { font-size: 14px !important; }
+        #root header:not([class*="z-[60]"]) button { min-height: 28px; padding: 2px 8px; }
+
+        .wh-dialogue {
+          padding-top: 6px !important;
+          padding-bottom: max(6px, env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) !important;
+        }
+        /* Secondary badge row inside the dialogue box (height is precious;
+           name + expression + text stay). */
+        .wh-dialogue-main > div:last-child > div:first-child > div:nth-child(2) {
+          display: none !important;
+        }
+        .wh-dialogue-text { max-height: 22dvh; }
+        .wh-dialogue-main > div:last-child > div:nth-child(2) { max-height: 26dvh !important; }
+        .wh-dialogue-main > div:last-child > div:nth-child(2) button {
+          padding: 6px 10px !important; font-size: 12px !important; min-height: 36px;
+        }
+        /* Cutscene exit button compacts too. */
+        .wh-dialogue-main > div:first-child:not(:has(> .wh-portrait)) button {
+          min-height: 26px; padding: 2px 8px;
+        }
+        /* Ending thumbnail shrinks so text gets the width/height. */
+        .wh-dialogue:not(.wh-dialogue-main) > div:last-child > div:first-child > div:nth-child(2) > div:first-child {
+          width: 3rem !important; height: 3rem !important;
+        }
+        .wh-dialogue:not(.wh-dialogue-main) > div:last-child > div:first-child > div:nth-child(2) > div:first-child > * {
+          width: 100% !important; height: 100% !important;
+        }
+
+        /* Battle: slim panels/log/actions at any width when short. */
+        .wh-battle { padding: 6px 8px max(6px, env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) !important; }
+        .wh-battle > div:first-child > div { padding: 6px 8px; }
+        .wh-battle > div:first-child span { font-size: 11px; }
+        .wh-battle > div:last-child { gap: 6px; }
+        .wh-battle > div:last-child > div:first-child { height: 52px !important; padding: 5px 8px; }
+        .wh-battle > div:last-child > div:last-child { padding: 6px; }
+        .wh-battle > div:last-child button {
+          padding: 4px 2px !important; font-size: 10.5px !important;
+          line-height: 1.15; min-height: 40px;
+        }
+        .wh-banner { top: 4px !important; }
+        .wh-banner > div { padding: 8px 10px; }
+      }
+      @media (max-height: 440px) {
+        /* Extreme short: advance-hint footer goes, caps tighten further. */
+        .wh-dialogue-main > div:last-child > div:first-child > div:last-child {
+          display: none !important;
+        }
+        .wh-dialogue-text { max-height: 19dvh; }
+        .wh-dialogue-main > div:last-child > div:nth-child(2) { max-height: 23dvh !important; }
+        #root header[class*="z-[60]"] button { min-height: 26px; }
+      }
+
+      /* Hide-UI toggle: player can clear every panel that crowds the
+         characters (HUD header, battle HP/log/action panels, dialogue
+         text box) and reveal them again anytime — same button, the H key,
+         or tapping the stage while hidden. Portrait/characters stay. */
+      #wh-ui-toggle {
+        position: fixed; right: 6px; top: 50%; transform: translateY(-50%);
+        z-index: 65; width: 40px; min-height: 52px; padding: 6px 2px;
+        display: flex; flex-direction: column; align-items: center; gap: 2px;
+        background: rgba(2, 6, 23, 0.72); color: #fda4af;
+        border: 1px solid rgba(244, 63, 94, 0.65); border-radius: 9999px;
+        font: 800 10px/1.1 ui-sans-system, system-ui, sans-serif;
+        letter-spacing: 0.04em; cursor: pointer; backdrop-filter: blur(4px);
+      }
+      #wh-ui-toggle:focus-visible { outline: 2px solid #f43f5e; outline-offset: 2px; }
+      html.wh-ui-hidden #root header,
+      html.wh-ui-hidden .wh-banner,
+      html.wh-ui-hidden .wh-battle > div,
+      html.wh-ui-hidden .wh-dialogue > div:last-child,
+      html.wh-ui-hidden .wh-dialogue-main > div:first-child,
+      html.wh-ui-hidden .wh-portrait .truncate { display: none !important; }
+
+      /* ===== FIX-ALL2 2026-12-28 (second playtest) ===== */
+
+      /* Name/stat/arena truncation: nothing ellipsizes — text wraps.
+         Portrait-card badges keep their container-query behaviour above
+         (those rules carry !important and still win inside cards). */
+      #root .truncate {
+        white-space: normal; overflow: visible;
+        text-overflow: clip; overflow-wrap: break-word;
+      }
+      #root .line-clamp-2 {
+        -webkit-line-clamp: unset; display: block; overflow: visible;
+      }
+      #root div.cursor-pointer { min-width: 0; }
+      #root div.cursor-pointer span { overflow-wrap: break-word; }
+
+      /* Battle: HP panels always above the action banner, and the banner
+         sits below the panels instead of covering HP/STA for 3s. */
+      .wh-battle { z-index: 45 !important; }
+      .wh-banner { top: clamp(150px, 24dvh, 215px) !important; }
+      .wh-battle > div:first-child span { overflow-wrap: break-word; }
+
+      /* Dante portrait: badges move off his head to the torso/bottom of
+         the card (top badges stack above the modifier badge). */
+      .wh-portrait:has(img[alt^="Dante"]) [class*="absolute top-2 left-2"],
+      div:has(> img[alt^="Dante"]) > [class*="absolute top-2 left-2"],
+      div:has(> img[alt^="Dante"]) > [class*="absolute top-3 left-3"] {
+        top: auto !important; bottom: 36px;
+        left: 50% !important; transform: translateX(-50%);
+        align-items: center; width: max-content; max-width: 96%;
+        text-align: center;
+      }
+
+      /* Ending header: title + TTS/Autoplay/Exit wrap instead of clipping
+         off the right edge on phones. */
+      #root header:not([class*="z-[60]"]) {
+        flex-wrap: wrap; row-gap: 6px; column-gap: 8px;
+      }
+      #root header:not([class*="z-[60]"]) > div:first-child {
+        min-width: 0; flex: 1 1 230px;
+      }
+      #root header:not([class*="z-[60]"]) > div:last-child {
+        flex-wrap: wrap; justify-content: flex-end; margin-left: auto;
+      }
+      #root header:not([class*="z-[60]"]) button { padding: 6px 9px; }
+      #root header:not([class*="z-[60]"]) button span { white-space: nowrap; }
+      #root header:not([class*="z-[60]"]) > div:first-child span {
+        white-space: normal; overflow-wrap: break-word;
+      }
+
+      /* Small Dante cards (wardrobe 96px): badges shrink, outfit +
+         modifier badges step aside, name badge sits at the bottom —
+         his head stays clear instead of badges overflowing the card. */
+      div:has(> img[alt^="Dante"]), .wh-dante-card { container-type: inline-size; }
+      @container (max-width: 150px) {
+        div:has(> img[alt^="Dante"]) > [class*="absolute top-2 left-2"],
+        .wh-dante-card .wh-dante-badges { bottom: 6px !important; }
+        div:has(> img[alt^="Dante"]) > [class*="absolute top-2 left-2"] > div:nth-child(n+2),
+        .wh-dante-card .wh-dante-badges > div:nth-child(n+2) { display: none !important; }
+        div:has(> img[alt^="Dante"]) > [class*="absolute bottom-2 inset-x-2"],
+        .wh-dante-card .wh-dante-modifier { display: none !important; }
+        div:has(> img[alt^="Dante"]) > [class*="absolute top-2 left-2"] > div,
+        .wh-dante-card .wh-dante-badges > div {
+          font-size: 8px !important; padding: 1px 6px !important; line-height: 1.2;
+        }
+      }
+
+      /* Relationship pills stay visible on short screens too (the earlier
+         short-screen rule hid the whole pill group). */
+      @media (max-height: 560px) {
+        #root header[class*="z-[60]"] > div:nth-child(2) { display: flex !important; }
+      }
+
+      @media (max-width: 767px) {
+        /* Compact top HUD: 3 slim rows (chapter/AP/$ — all three
+           relationship pills — icon actions) instead of 4 tall rows
+           eating ~25% of a short phone screen. Level pill is the one
+           casualty (level/XP still in Stats); everything else shows. */
+        #root header {
+          padding: 5px 6px !important; row-gap: 4px !important;
+          column-gap: 6px; justify-content: center !important;
+        }
+        #root header > div {
+          flex-wrap: nowrap !important; row-gap: 0 !important;
+          gap: 4px !important; min-width: 0;
+        }
+        #root header > div:nth-child(2) {
+          order: 2; width: 100%; justify-content: center;
+        }
+        #root header > div:nth-child(3) {
+          order: 3; width: 100%; justify-content: space-between;
+        }
+        #root header button { min-height: 30px; padding: 2px 6px; }
+        #root header > div:nth-child(3) button { min-width: 30px; }
+        #root header span { font-size: 10.5px; }
+        #root header [class*="max-w-[85px]"] { max-width: 32vw !important; }
+        /* Chapter chip on one line: "CH 1/28  The Hallway Ambush". */
+        #root header > div:first-child > button:first-child > div {
+          flex-direction: row !important; align-items: center; gap: 5px;
+        }
+        #root header > div:nth-child(2) > div {
+          padding: 1px 7px !important; min-height: 22px; white-space: nowrap;
+        }
+        #root header > div:nth-child(2) span { font-size: 10px; white-space: nowrap; }
+
+        /* Banner below the slim HP panels, shrunk; HP/STA stay readable
+           for the whole 3s. */
+        .wh-banner { top: 130px !important; width: 94% !important; }
+        .wh-banner > div { padding: 7px 9px !important; gap: 8px; }
+        .wh-banner h4 { font-size: 14px !important; }
+        .wh-banner p { font-size: 11px !important; }
+        .wh-banner [class*="w-12"] {
+          width: 34px !important; height: 34px !important; font-size: 18px;
+        }
+
+        /* Ending header on phones: smaller title block, controls wrap
+           under it at full width — Autoplay never clips. */
+        #root header:not([class*="z-[60]"]) { padding: 8px 10px !important; }
+        #root header:not([class*="z-[60]"]) h1 { font-size: 15px !important; }
+        #root header:not([class*="z-[60]"]) > div:last-child {
+          width: 100%; justify-content: flex-start; margin-left: 0;
+        }
+      }
+      @media (max-height: 560px) {
+        .wh-banner { top: 118px !important; }
+      }
+
+      /* Ending dialogue box on phones: nameplate flows inside the box
+         instead of straddling/clipping its top edge, speaker + title
+         wrap, and the tiny thumbnail badge (which wrapped letter by
+         letter) steps aside. */
+      @media (max-width: 767px) {
+        .wh-dialogue:not(.wh-dialogue-main) > div:last-child > div:first-child
+          > div:first-child {
+          position: static !important; margin-bottom: 8px;
+          max-width: 100% !important;
+        }
+        .wh-dialogue:not(.wh-dialogue-main) > div:last-child > div:first-child
+          > div:first-child > div:first-child {
+          flex-wrap: wrap; font-size: 11px !important; row-gap: 1px;
+        }
+        .wh-dialogue:not(.wh-dialogue-main) [class*="absolute bottom-1 inset-x-1"] {
+          display: none !important;
+        }
+        /* Thumbnail portrait badges (inside the dialogue box) hide on
+           phones — at 60px they wrapped letter by letter. */
+        .wh-dialogue:not(.wh-dialogue-main) > div:last-child
+          [class*="absolute top-2 left-2"],
+        .wh-dialogue:not(.wh-dialogue-main) > div:last-child
+          [class*="absolute top-3 left-3"],
+        .wh-dialogue:not(.wh-dialogue-main) > div:last-child
+          [class*="absolute bottom-2 inset-x-2"] {
+          display: none !important;
+        }
+        /* Big ending portrait badges move off the face to the torso,
+           shrunk; outfit badge steps aside on phones. */
+        .wh-dialogue:not(.wh-dialogue-main) > div:first-child
+          [class*="absolute top-2 left-2"],
+        .wh-dialogue:not(.wh-dialogue-main) > div:first-child
+          [class*="absolute top-3 left-3"] {
+          top: auto !important; bottom: 36px;
+          left: 50% !important; transform: translateX(-50%);
+          align-items: center; width: max-content; max-width: 96%;
+          text-align: center;
+        }
+        .wh-dialogue:not(.wh-dialogue-main) > div:first-child
+          [class*="absolute top-2 left-2"] > div,
+        .wh-dialogue:not(.wh-dialogue-main) > div:first-child
+          [class*="absolute top-3 left-3"] > div {
+          font-size: 8.5px !important; padding: 1px 6px !important;
+          line-height: 1.2;
+        }
+        .wh-dialogue:not(.wh-dialogue-main) > div:first-child
+          [class*="absolute top-2 left-2"] > div:nth-child(n+2),
+        .wh-dialogue:not(.wh-dialogue-main) > div:first-child
+          [class*="absolute top-3 left-3"] > div:nth-child(n+2) {
+          display: none !important;
+        }
+        .wh-dialogue:not(.wh-dialogue-main) > div:first-child
+          [class*="absolute bottom-2 inset-x-2"] > div {
+          white-space: normal !important; overflow: visible !important;
+          text-overflow: clip !important;
+          font-size: 8.5px !important; padding: 1px 6px !important;
+          line-height: 1.2;
+        }
+      }
+
+      /* ===== FIX-ALL3 2026-12-28 (third playtest) ===== */
+
+      /* Dialogue background seam/tiling: the letterbox void is a blurred
+         backdrop copy of the scene (bundle renders .wh-play-backdrop);
+         the sharp scene lives only on the canvas, so the same hallway/
+         arena no longer tiles above and below it with a hard seam. */
+      .wh-play-backdrop {
+        position: absolute; inset: -28px; pointer-events: none;
+        background-size: cover; background-position: center;
+        background-repeat: no-repeat;
+        filter: blur(12px) brightness(0.55) saturate(0.95);
+      }
+      .wh-play-area > canvas { position: relative; z-index: 1; }
+      /* Portrait phones: scale the scene canvas up (center crop) so the
+         scene sits behind the portrait/fighters instead of a small
+         letterbox strip; fighters at 22-78% of canvas width stay in frame. */
+      @media (max-aspect-ratio: 3/4) {
+        .wh-play-area > canvas {
+          width: 145% !important; max-width: none !important;
+          flex: 0 0 auto;
+        }
+      }
+
+      /* Duplicated outfit badge + half-clipped portrait pill: the outfit
+         pill already shows in the dialogue badge row, so the portrait
+         card's copy (2nd in its badge stack, the one that wrapped and
+         clipped) steps aside. Remaining pills wrap inside their own
+         height instead of overflowing the pill background. */
+      .wh-dialogue .wh-portrait [class*="absolute top-2 left-2"] > div:nth-child(2),
+      .wh-dialogue .wh-portrait [class*="absolute top-3 left-3"] > div:nth-child(2),
+      .wh-dialogue .wh-portrait [class*="absolute bottom-9"] > div:nth-child(2) {
+        display: none !important;
+      }
+      .wh-portrait [class*="absolute top-2 left-2"] > div,
+      .wh-portrait [class*="absolute top-3 left-3"] > div,
+      .wh-portrait [class*="absolute bottom-9"] > div,
+      .wh-portrait [class*="absolute bottom-2 inset-x-2"] > div {
+        height: auto !important; max-width: 100%;
+        white-space: normal !important; overflow: visible !important;
+        overflow-wrap: anywhere; line-height: 1.3 !important;
+      }
+      .wh-portrait [class*="absolute top-2 left-2"] span,
+      .wh-portrait [class*="absolute bottom-2 inset-x-2"] span {
+        min-width: 0; overflow-wrap: anywhere;
+      }
+
+      /* Mobile battle HUD: essential rows (player STR/AGI/ATK/AUR/LV,
+         XP, opponent LV/ATK/DEF/AGI) show compactly instead of being
+         hidden on phones. */
+      @media (max-width: 767px) {
+        .wh-battle > div:first-child > div:first-child > *:nth-child(5) {
+          display: flex !important; flex-wrap: wrap;
+          font-size: 8.5px !important;
+          gap: 1px 5px !important; padding-top: 3px !important;
+        }
+        .wh-battle > div:first-child > div:first-child > *:nth-child(5) span {
+          white-space: nowrap;
+        }
+        .wh-battle > div:first-child > div:first-child > *:nth-child(6) {
+          display: block !important; font-size: 9px !important;
+        }
+        .wh-battle > div:first-child > div:last-child > *:nth-child(4) {
+          display: flex !important; font-size: 9px !important;
+          flex-wrap: wrap; gap: 2px 6px;
+        }
+        .wh-battle > div:first-child > div { padding: 6px 8px !important; }
+      }
+
+      /* Banner 1-frame flash: banner stays invisible until the shell
+         has anchored it below the HP panels (data-wh-pos), and the
+         anchor runs synchronously in the MutationObserver (below),
+         before paint — no frame at the CSS default position. */
+      .wh-banner { visibility: hidden; }
+      .wh-banner[data-wh-pos="1"] { visibility: visible; }
+
+      /* Dialogue scroll length/position: stable gutter (text does not
+         reflow when the scrollbar appears), contained overscroll, and
+         a taller choices well when many choices (all 7 endings) list. */
+      .wh-dialogue-text {
+        scrollbar-gutter: stable; overscroll-behavior: contain;
+        max-height: min(32dvh, 14rem);
+      }
+      .wh-dialogue-main > div:last-child > div:nth-child(2):has(> button:nth-child(6)) {
+        max-height: min(46dvh, 20rem) !important;
+        scrollbar-gutter: stable; overscroll-behavior: contain;
+      }
+      /* Choice cards never shrink/overlap: the well scrolls instead.
+         With all 7 endings listed the dialogue text also gives back
+         height so more cards show at once. */
+      .wh-dialogue-main > div:last-child > div:nth-child(2) > button {
+        flex: 0 0 auto !important;
+      }
+      .wh-dialogue-main:has(> div:last-child > div:nth-child(2) > button:nth-child(6))
+        .wh-dialogue-text { max-height: min(20dvh, 9rem); }
+      .wh-dialogue-text { padding-bottom: 0.6rem !important; }
+
+      /* ===== FIX-ALL4 2026-12-28 (fourth playtest) ===== */
+
+      /* Tap targets: every button / clickable card at least 44px tall
+         (was 30-36px in the HUD), icon buttons 44px wide too. */
+      button, [role="button"], select, summary,
+      input:not([type="checkbox"], [type="radio"]) { min-height: 44px; }
+      #root button { min-width: 44px; }
+      #root div.cursor-pointer { min-height: 44px; }
+      #root header button { min-height: 44px; }
+      @media (max-height: 560px) {
+        #root header[class*="z-[60]"] button,
+        #root header:not([class*="z-[60]"]) button { min-height: 44px; }
+      }
+      /* Modal scroll wells shrink inside the card (min-h-0 in bundle too)
+         so the footer (ENTER ARENA / Cancel) never overlaps venue rows. */
+      #root div[class*="overflow-y-auto"] { scrollbar-gutter: stable; }
+
+      /* Portrait label off the head: top badges move to the torso,
+         centred above the modifier badge, at every size. */
+      .wh-portrait [class*="absolute top-2 left-2"],
+      .wh-portrait [class*="absolute top-3 left-3"] {
+        top: auto !important; bottom: 38px;
+        left: 50% !important; transform: translateX(-50%);
+        align-items: center; width: max-content; max-width: 96%;
+        text-align: center;
+      }
+      .wh-portrait [class*="absolute top-2 right-2"],
+      .wh-portrait [class*="absolute top-3 right-3"] {
+        top: auto !important; bottom: 38px; right: 6px !important;
+      }
+
+      /* Hide UI sits below the HUD header at the right edge — never over
+         the dialogue box edge, however tall the dialogue/choices grow.
+         --wh-header-h is measured by the shell script. */
+      #wh-ui-toggle {
+        top: calc(var(--wh-header-h, 104px) + 8px);
+        transform: none; width: 44px; min-height: 52px; right: 6px;
+      }
+      #root button[aria-label="Hide UI"],
+      #root button[aria-label="Show UI"] {
+        position: fixed !important; right: 56px !important;
+        top: calc(var(--wh-header-h, 104px) + 8px) !important;
+        transform: none !important; min-height: 44px; z-index: 65;
+      }
+      html.wh-ui-hidden #wh-ui-toggle { top: 8px; }
+
+      /* Locked ending: focusable, tap announces why (toast + live). */
+      .wh-dialogue button[aria-disabled="true"]:focus-visible {
+        outline: 2px solid #f59e0b; outline-offset: 2px;
+      }
+      #wh-locked-toast {
+        position: fixed; left: 50%; transform: translateX(-50%);
+        bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+        z-index: 95; max-width: min(92vw, 560px);
+        background: rgba(2, 6, 23, 0.95); color: #fde68a;
+        border: 1.5px solid rgba(245, 158, 11, 0.8); border-radius: 14px;
+        padding: 10px 14px; font: 700 13px/1.45 ui-sans-system, system-ui, sans-serif;
+        text-align: center; box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+        display: none; pointer-events: none;
+      }
+
+      /* Mobile story letterbox: the scene canvas covers the whole play
+         area (centre crop) instead of a 145%-wide strip with ~35%
+         blurred/black void above and below. Battle keeps the 145%
+         framing so both fighters (22-78% of canvas width) stay in
+         frame; the backdrop that remains there is brighter/less black. */
+      .wh-play-backdrop { filter: blur(16px) brightness(0.78) saturate(1.05); }
+      @media (max-aspect-ratio: 3/4) {
+        html:not(.wh-battle-open) .wh-play-area > canvas {
+          height: 100% !important; width: auto !important;
+          max-width: none !important; max-height: none !important;
+          flex: 0 0 auto;
+        }
+      }
+
+      @media (max-width: 767px) {
+        /* HUD overlays the scene (translucent) instead of eating a
+           solid band: 44px targets + LV/XP fit without shrinking the
+           story stage. Dialogue/battle pad below the measured header. */
+        #root header {
+          position: absolute !important; top: 0; left: 0; right: 0;
+          z-index: 60; background: rgba(2, 6, 23, 0.88) !important;
+          backdrop-filter: blur(6px);
+        }
+        #root header > div { flex-wrap: wrap !important; justify-content: center !important; }
+        #root header button { min-height: 44px; min-width: 44px; padding: 4px 7px; }
+        #root header > div:nth-child(3) button { min-width: 44px; }
+        /* LV/XP visible on phones, compact, same 44px row height. */
+        #root header span[title^="Level"] {
+          display: flex !important; align-items: center;
+          min-height: 44px; padding: 2px 7px !important;
+        }
+        #root header span[title^="Level"] span { font-size: 10.5px; white-space: nowrap; }
+        #root header > div:nth-child(2) > div { min-height: 36px; align-items: center; display: flex; }
+        /* Chapter title steps aside on phones so CH/AP/LV-XP/$ share one
+           44px row (title still in chapter select + dialogue tag). */
+        #root header > div:first-child > button:first-child > div > span:last-child { display: none !important; }
+        #root header { row-gap: 3px !important; padding: 5px 6px !important; }
+        .wh-dialogue { padding-top: calc(var(--wh-header-h, 170px) + 6px) !important; }
+        .wh-battle { padding-top: calc(var(--wh-header-h, 170px) + 6px) !important; }
+        .wh-banner { top: calc(var(--wh-header-h, 170px) + 130px) !important; }
+      }
+
+      /* ===== FIX-ALL5 2026-12-28 (fifth playtest) ===== */
+
+      /* Arena venue names invisible on phones: the venue picker sat
+         below the fold of the modal's inner scroll well with no hint,
+         under a fixed footer. On phones the whole Arena setup now
+         fits one screen — fighter/opponent grids go 4-wide compact,
+         venue names stay full-size in a 2-wide grid — so every venue
+         is visible and tappable without scrolling. Short screens keep
+         the scroll well, now with a visible scrollbar. */
+      .wh-arena-scroll { scrollbar-width: thin; scrollbar-color: rgba(244,63,94,.7) transparent; }
+      .wh-arena-scroll::-webkit-scrollbar { width: 6px; }
+      .wh-arena-scroll::-webkit-scrollbar-thumb { background: rgba(244,63,94,.7); border-radius: 9999px; }
+      .wh-venue-grid > div { min-height: 52px; }
+      .wh-venue-grid span { overflow-wrap: break-word; }
+      @media (max-width: 767px) {
+        .wh-arena-modal {
+          padding: 12px !important;
+          max-height: calc(100dvh - 14px) !important;
+        }
+        .wh-arena-modal > div:first-child { padding-bottom: 8px !important; margin-bottom: 8px !important; }
+        .wh-arena-modal h2 { font-size: 15px !important; line-height: 1.25; }
+        .wh-arena-modal > div:first-child p { font-size: 11px !important; }
+        .wh-arena-scroll { padding-right: 2px !important; }
+        .wh-arena-scroll > div { margin-top: 10px !important; }
+        .wh-arena-scroll > div:first-child { margin-top: 0 !important; }
+        .wh-arena-scroll h3 { font-size: 10.5px !important; }
+        .wh-arena-grid {
+          grid-template-columns: repeat(4, 1fr) !important; gap: 6px !important;
+        }
+        .wh-arena-grid > div { padding: 6px 5px !important; min-height: 44px; }
+        .wh-arena-grid > div > div:first-child { flex-direction: column; align-items: flex-start !important; }
+        .wh-arena-grid span { overflow-wrap: break-word; }
+        .wh-arena-grid > div > div:first-child > span:first-child {
+          font-size: 11px !important; line-height: 1.2;
+        }
+        .wh-arena-grid > div > div:first-child > span:last-child { font-size: 8px !important; }
+        .wh-arena-grid > div > span:last-child { font-size: 9px !important; line-height: 1.3; }
+        .wh-venue-grid { gap: 6px !important; }
+        .wh-venue-grid > div { padding: 8px 6px !important; min-height: 52px; }
+        .wh-venue-grid span { font-size: 13px !important; }
+        .wh-arena-modal > div:last-child { margin-top: 10px !important; padding-top: 10px !important; }
+        .wh-arena-modal > div:last-child button { min-height: 48px; padding: 8px 10px !important; }
+      }
+
+      /* Mobile letterbox / hidden fighters: the battle canvas was a
+         145%-wide strip centred in a tall phone, leaving ~35% blurred
+         void and the fighters behind the HP panels + banner. Battle
+         canvas scales to 172% (both fighters still in frame, bodies
+         clear of the edges), HP panels slim down and stop clipping
+         names/descriptors, the Hide-UI pill gets its own lane beside
+         the opponent panel instead of covering its name, and the
+         action banner compacts and anchors above the match log
+         (shell script) so heads and bodies stay visible. */
+      @media (max-aspect-ratio: 3/4) {
+        html.wh-battle-open .wh-play-area > canvas {
+          width: 172% !important; max-width: none !important;
+          height: auto !important; flex: 0 0 auto;
+          transform: translateY(16px);
+        }
+      }
+      .wh-battle > div:first-child { padding-right: 54px; }
+      @media (max-width: 767px) {
+        .wh-battle > div:first-child { gap: 6px; }
+        .wh-battle > div:first-child > div { padding: 7px 8px !important; }
+        /* Player name + style badge wrap inside the panel. */
+        .wh-battle > div:first-child > div:first-child > div:first-child span:first-child {
+          font-size: 11px !important; line-height: 1.25; overflow-wrap: break-word;
+        }
+        .wh-battle > div:first-child > div:first-child > div:first-child span:last-child {
+          font-size: 8.5px !important; line-height: 1.3; overflow-wrap: break-word;
+        }
+        /* Opponent title stacks above the name, both fully readable. */
+        .wh-battle > div:first-child > div:last-child > div:first-child {
+          flex-direction: column; align-items: flex-end; gap: 1px;
+        }
+        .wh-battle > div:first-child > div:last-child > div:first-child > span:first-child {
+          font-size: 9px !important; line-height: 1.3; text-align: right;
+          overflow-wrap: break-word;
+        }
+        .wh-battle > div:first-child > div:last-child > div:first-child > span:last-child {
+          font-size: 12px !important; line-height: 1.25; text-align: right;
+          white-space: normal !important; overflow-wrap: break-word;
+        }
+        /* HP/STA and stat rows stay on one line each (they wrapped and
+           grew the panels over the fighters' heads). */
+        .wh-battle > div:first-child > div:first-child > div:nth-child(4) span {
+          font-size: 9.5px !important; white-space: nowrap;
+        }
+        .wh-battle > div:first-child > div:first-child > div:nth-child(5) span,
+        .wh-battle > div:first-child > div:last-child > div:nth-child(4) span {
+          font-size: 8.5px !important; white-space: nowrap;
+        }
+        .wh-battle > div:first-child > div:last-child > div:nth-child(3) span {
+          font-size: 10px !important; white-space: nowrap;
+        }
+        /* Compact banner: one slim card, no auto-fade footnote. */
+        .wh-banner { width: 94% !important; }
+        .wh-banner > div { padding: 8px 10px !important; gap: 8px !important; }
+        .wh-banner [class*="w-12"] { width: 36px !important; height: 36px !important; font-size: 18px; }
+        .wh-banner h4 { font-size: 14px !important; }
+        .wh-banner p { font-size: 11px !important; }
+        .wh-banner > div > div:last-child > div:last-child { display: none !important; }
+        /* Header lets the scene show through instead of a solid band. */
+        #root header { background: rgba(2, 6, 23, 0.8) !important; }
+      }
+      /* Title screen: lighter backdrop so the scene fills the phone
+         instead of a black void under the card. */
+      #root div[style*="z-index: 50"] { background: rgba(0, 0, 0, 0.45) !important; }
+
+      /* Modal headers on phones (Stats title wrapped to five lines,
+         icon squeezed oval, AP badge wrapped): smaller title, icon
+         keeps its shape, header badges stay on one line. */
+      @media (max-width: 767px) {
+        #root div[class*="max-h-[88vh]"] {
+          padding: 12px !important; max-height: calc(100dvh - 14px) !important;
+        }
+        #root div[class*="max-h-[88vh]"] > div:first-child h2 {
+          font-size: 15px !important; line-height: 1.3;
+        }
+        #root div[class*="max-h-[88vh]"] > div:first-child p { font-size: 11px !important; }
+        #root div[class*="max-h-[88vh]"] [class*="w-10 h-10"] { flex-shrink: 0; }
+        #root div[class*="max-h-[88vh]"] > div:first-child span { white-space: nowrap; }
+        /* Title block gets real width; AP/money badge + close wrap
+           under it instead of squeezing the title to five lines. */
+        #root div[class*="max-h-[88vh]"] > div:first-child {
+          flex-wrap: wrap; row-gap: 6px; column-gap: 8px;
+        }
+        #root div[class*="max-h-[88vh]"] > div:first-child > div:first-child {
+          flex: 1 1 230px; min-width: 0;
+        }
+        #root div[class*="max-h-[88vh]"] > div:first-child > div:last-child {
+          margin-left: auto;
+        }
+        #root div[class*="max-h-[88vh]"] div:has(> h3) > span {
+          white-space: nowrap; flex-shrink: 0;
+        }
+      }
+
+      /* Tiny portrait thumbs (Stats/ending/roster): outfit/modifier
+         badges wrapped letter-by-letter inside the frame. Below
+         ~110px the badges step aside; the name is beside the thumb. */
+      div[class*="w-16 h-16"], div[class*="w-20 h-20"], div[class*="w-24 h-24"] {
+        container-type: inline-size;
+      }
+      @container (max-width: 110px) {
+        [class*="absolute top-2 left-2"], [class*="absolute top-3 left-3"],
+        [class*="absolute top-2 right-2"], [class*="absolute top-3 right-3"],
+        [class*="absolute bottom-2 inset-x-2"], [class*="absolute bottom-1 inset-x-1"] {
+          display: none !important;
+        }
+      }
+    </style>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"></head>
+  <body>
+    <div id="root">
+      <div class="boot" role="status" aria-label="Loading game">
+        <div class="mark" aria-hidden="true"></div>
+        <h1>Whole Heart</h1>
+        <p>Loading Tournament Heart • Book One…</p>
+      </div>
+    </div>
+    <noscript>
+      <p style="color:#e2e8f0;font-family:system-ui,sans-serif;text-align:center;padding:24px;">
+        Whole Heart needs JavaScript enabled to play.
+      </p>
+    </noscript>
+    <!-- Standalone publish: run the game on its own bundled local SDK stand-in
+         (the mode it uses in preview / off-Playground environments) instead of
+         downloading Google's live Playground SDK on every open. Single-player
+         is unaffected — every SDK call is optional in the game's design. -->
+    <button id="wh-ui-toggle" type="button" aria-pressed="false"
+      aria-label="Hide interface panels to see the characters (hotkey H)"
+      title="Hide / show UI panels (H)"><span aria-hidden="true">👁</span><span id="wh-ui-toggle-label">Hide UI</span></button>
+    <script>
+      (function () {
+        var btn = document.getElementById('wh-ui-toggle');
+        var label = document.getElementById('wh-ui-toggle-label');
+        function setHidden(hidden) {
+          document.documentElement.classList.toggle('wh-ui-hidden', hidden);
+          btn.setAttribute('aria-pressed', String(hidden));
+          btn.setAttribute('aria-label', hidden
+            ? 'Show interface panels (hotkey H)'
+            : 'Hide interface panels to see the characters (hotkey H)');
+          label.textContent = hidden ? 'Show UI' : 'Hide UI';
+        }
+        function toggle() { setHidden(!document.documentElement.classList.contains('wh-ui-hidden')); }
+        btn.addEventListener('click', function (e) { e.stopPropagation(); toggle(); });
+        document.addEventListener('keydown', function (e) {
+          var t = e.target;
+          if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+          if (e.key === 'h' || e.key === 'H') toggle();
+        });
+        /* While hidden, tapping the stage reveals the panels again instead
+           of advancing dialogue / hitting a control blind. */
+        document.addEventListener('click', function (e) {
+          if (!document.documentElement.classList.contains('wh-ui-hidden')) return;
+          if (btn.contains(e.target)) return;
+          e.preventDefault(); e.stopPropagation();
+          setHidden(false);
+        }, true);
+      })();
+    </script>
+    <!-- FIX-ALL 2026-12-28 publish-shell helpers:
+         1. Chapter progression: a chapter is unlocked when reached in the
+            current run, in any existing save (auto + 3 slots, old keys
+            included), or in the persisted progress marker. Existing saves
+            therefore keep every chapter they had reached.
+         2. Accessibility: a polite aria-live region announces dialogue /
+            ending text once it settles (debounced, de-duplicated), and
+            icon-only / title-only buttons get real aria-labels. -->
+    <div id="wh-locked-toast" aria-hidden="true"></div>
+    <div id="wh-live" aria-live="polite" aria-atomic="true"
+      style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;"></div>
+    <script>
+      (function () {
+        var PROGRESS_KEY = 'whole_heart_progress_v1';
+        var SAVE_KEYS = [
+          'whole_heart_save_v1_auto', 'whole_heart_autosave',
+          'whole_heart_save_v1_slot_1', 'whole_heart_slot_1',
+          'whole_heart_save_v1_slot_2', 'whole_heart_slot_2',
+          'whole_heart_save_v1_slot_3', 'whole_heart_slot_3'
+        ];
+        function highestUnlocked(currentChapter) {
+          var highest = 1;
+          if (typeof currentChapter === 'number' && currentChapter > highest) highest = currentChapter;
+          try {
+            var stored = parseInt(localStorage.getItem(PROGRESS_KEY) || '0', 10);
+            if (stored > highest) highest = stored;
+            for (var i = 0; i < SAVE_KEYS.length; i++) {
+              var raw = localStorage.getItem(SAVE_KEYS[i]);
+              if (!raw) continue;
+              var save = JSON.parse(raw);
+              var n = save && (save.chapterNum ||
+                (save.sceneId && /^ch(\d+)_/.test(save.sceneId)
+                  ? parseInt(save.sceneId.match(/^ch(\d+)_/)[1], 10) : 0));
+              if (n > highest) highest = n;
+              if (save && (save.chosenEndingId || save.sceneId === 'scene_end_game' ||
+                  save.sceneId === 'scene_grand_epilogue')) highest = 28;
+            }
+            if (highest > stored) localStorage.setItem(PROGRESS_KEY, String(highest));
+          } catch (e) { /* storage unavailable: current chapter still unlocks */ }
+          return Math.min(28, highest);
+        }
+        window.__whChapterUnlocked = function (chapterNum, currentChapter) {
+          return chapterNum <= highestUnlocked(currentChapter);
+        };
+
+        var live = document.getElementById('wh-live');
+        var lastAnnounced = '', announceTimer = null;
+        var announceSuppressUntil = 0;
+        function announce(text) {
+          if (Date.now() < announceSuppressUntil) return;
+          text = (text || '').replace(/\s+/g, ' ').trim();
+          if (!text || text === lastAnnounced) return;
+          clearTimeout(announceTimer);
+          announceTimer = setTimeout(function () {
+            if (text === lastAnnounced) return;
+            lastAnnounced = text;
+            live.textContent = '';
+            setTimeout(function () { live.textContent = text; }, 30);
+          }, 700);
+        }
+        /* FIX-ALL2: every lucide icon the game uses maps to its real
+           action; an unknown icon is NEVER labelled "Close" (that was
+           the mislabel) — only the X icon is Close. */
+        var ICON_LABELS = {
+          'x': 'Close', 'trash-2': 'Delete', 'trash': 'Delete',
+          'volume-2': 'Sound on', 'volume-x': 'Sound off',
+          'play': 'Play', 'fast-forward': 'Autoplay',
+          'menu': 'Open game menu', 'arrow-left': 'Back',
+          'chevron-right': 'Next', 'chevron-left': 'Previous',
+          'chevron-down': 'Expand', 'chevron-up': 'Collapse',
+          'rotate-cw': 'Restart', 'save': 'Save game',
+          'plus': 'Add', 'minus': 'Remove', 'check': 'Confirm',
+          'check-circle-2': 'Confirm', 'circle-check': 'Confirm',
+          'book-open': 'Chapter select', 'layers': 'Chapter select',
+          'trophy': 'Martial arts attribute points',
+          'dollar-sign': 'Corner store', 'shopping-bag': 'Corner store',
+          'flame': 'Arena mode', 'bar-chart-3': 'Stats and relations',
+          'chart-column': 'Stats and relations', 'award': 'Martial codex',
+          'disc': 'Memories and jukebox', 'music': 'Music',
+          'ear': 'Talkback', 'eye': 'Hide or show interface',
+          'heart': 'Relationship', 'gift': 'Give a gift',
+          'lock': 'Locked', 'shield': 'Defense', 'zap': 'Energy',
+          'target': 'Target', 'crosshair': 'Aim', 'compass': 'Venue',
+          'user-check': 'Select fighter', 'package': 'Items',
+          'dumbbell': 'Training', 'bookmark-check': 'Saved',
+          'sparkles': 'Special move', 'clock': 'Time',
+          'alert-triangle': 'Warning', 'skull': 'Danger',
+          'smile': 'Happy', 'frown': 'Sad'
+        };
+        function labelButtons(root) {
+          var buttons = root.querySelectorAll ? root.querySelectorAll('button') : [];
+          buttons.forEach(function (btn) {
+            if (btn.getAttribute('aria-label')) return;
+            var title = btn.getAttribute('title');
+            if (title) { btn.setAttribute('aria-label', title); return; }
+            var text = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+            if (text) return;
+            var svg = btn.querySelector('svg');
+            var cls = svg ? (svg.getAttribute('class') || '') : '';
+            var m = cls.match(/lucide-([a-z0-9-]+)/);
+            var label = m && ICON_LABELS[m[1]];
+            btn.setAttribute('aria-label', label || 'Game control');
+          });
+          /* Clickable cards/pills are divs: make them real buttons for
+             screen readers and keyboards, labelled by their own text. */
+          var cards = root.querySelectorAll ? root.querySelectorAll('div.cursor-pointer') : [];
+          cards.forEach(function (card) {
+            /* FIX-ALL5: Arena fighter/opponent/venue selection is
+               announced (aria-pressed), not colour-only. */
+            if (card.closest && card.closest('.wh-arena-modal')) {
+              var cls = card.className || '';
+              var selected = /bg-(amber|red|sky)-950/.test(cls);
+              card.setAttribute('aria-pressed', String(selected));
+            }
+            if (card.getAttribute('role')) return;
+            if (card.querySelector('button, a, input, select, [role="button"]')) return;
+            var text = (card.getAttribute('title') ||
+              (card.textContent || '').replace(/\s+/g, ' ').trim()).slice(0, 140);
+            if (!text) return;
+            card.setAttribute('role', 'button');
+            card.setAttribute('tabindex', '0');
+            card.setAttribute('aria-label', text);
+          });
+        }
+        document.addEventListener('keydown', function (e) {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          var t = e.target;
+          if (t && t.getAttribute && t.getAttribute('role') === 'button' &&
+              t.tagName === 'DIV') {
+            e.preventDefault();
+            t.click();
+          }
+        });
+        /* Hide-UI toggle steps aside while any modal/overlay is open, so
+           it never overlaps modal controls. Covers every overlay shape
+           the bundle renders: the ending cutscene (z-[100]), the modal
+           wrapper (inline z-index 50-96), and the full-screen overlays
+           with no inline z-index (Kuzushi minigame, game-over screen).
+           Dialogue/battle roots are pointer-events-none and never count.
+           display:none (not visibility:hidden) so the stepped-aside
+           toggle leaves the tab order / accessibility tree entirely
+           instead of sitting invisible-but-present. */
+        var uiToggleBtn = document.getElementById('wh-ui-toggle');
+        function syncUiToggle() {
+          var modalOpen = !!document.querySelector('#root div[class*="z-[100]"]');
+          if (!modalOpen) {
+            var overlays = document.querySelectorAll('#root div[style*="z-index:"]');
+            for (var i = 0; i < overlays.length; i++) {
+              var z = parseInt(overlays[i].style.zIndex, 10);
+              if (z >= 50 && overlays[i].getBoundingClientRect().height > 0) {
+                modalOpen = true; break;
+              }
+            }
+          }
+          if (!modalOpen) {
+            var full = document.querySelectorAll('#root div[class*="inset-0"]');
+            for (var j = 0; j < full.length; j++) {
+              var cls = full[j].className || '';
+              if (typeof cls !== 'string') continue;
+              if (cls.indexOf('pointer-events-none') !== -1) continue;
+              if (cls.indexOf('absolute') === -1 && cls.indexOf('fixed') === -1) continue;
+              /* The game stage itself is fixed inset-0 and holds the
+                 HUD header + canvas; a modal overlay holds neither. */
+              if (cls.indexOf('touch-none') !== -1) continue;
+              if (full[j].querySelector('header, canvas')) continue;
+              var rect = full[j].getBoundingClientRect();
+              if (rect.width >= window.innerWidth * 0.9 &&
+                  rect.height >= window.innerHeight * 0.6 &&
+                  full[j].querySelector('button')) {
+                modalOpen = true; break;
+              }
+            }
+          }
+          if (uiToggleBtn) uiToggleBtn.style.display = modalOpen ? 'none' : '';
+          /* In-game Hide/Show pill (when the bundle renders one) too. */
+          var pills = document.querySelectorAll(
+            '#root button[aria-label="Hide UI"], #root button[aria-label="Show UI"]');
+          pills.forEach(function (p) {
+            p.style.display = modalOpen ? 'none' : '';
+          });
+        }
+        /* Ending cutscene portraits: boost the base portrait set when
+           the cutscene opens so beats never render portrait-less. */
+        var endingBoosted = false;
+        function boostEndingPortraits() {
+          if (endingBoosted || !window.__whAssets) return;
+          if (!document.querySelector('#root header:not([class*="z-[60]"])')) return;
+          endingBoosted = true;
+          window.__whAssets.boost([
+            'joe_portrait', 'joe_portrait_training', 'janisha_portrait',
+            'janisha_portrait_tournament', 'janisha_portrait_training',
+            'vanessa_portrait', 'vanessa_portrait_tournament',
+            'jasmine_portrait', 'mikey_portrait', 'burnett_portrait',
+            'burnett_portrait_training', 'jasiah_portrait',
+            'uncle_portrait', 'uncle_portrait_sober', 'lila_portrait',
+            'mom_portrait', 'dante_portrait', 'malik_portrait'
+          ], 1);
+        }
+        /* Battle banner placement (FIX-ALL3): fixed CSS offsets for the
+           banner overlapped the HP/STA panels whenever the HUD wrapped
+           taller or the window was short. Anchor the banner directly
+           below the measured HP panel row instead, at every size, so
+           HP/STA stay readable for the banner's whole 3 seconds. */
+        function syncBanner() {
+          var banner = document.querySelector('.wh-banner');
+          var hpRow = document.querySelector('.wh-battle > div:first-child');
+          if (!banner || !hpRow) return;
+          var rect = hpRow.getBoundingClientRect();
+          if (!rect.height) return;
+          var top = rect.bottom + 8;
+          /* FIX-ALL5: on phones the banner below the HP panels covered
+             the fighters' heads/bodies for its whole 3s. Anchor it
+             just above the match log instead — feet/floor only. */
+          if (window.innerWidth < 768) {
+            var log = document.querySelector('.wh-battle > div:last-child > div:first-child');
+            if (log) {
+              var logRect = log.getBoundingClientRect();
+              var bh = banner.getBoundingClientRect().height;
+              if (logRect.top > rect.bottom + bh) top = logRect.top - bh - 8;
+            }
+          }
+          banner.style.setProperty('position', 'fixed', 'important');
+          banner.style.setProperty('top', Math.round(top) + 'px', 'important');
+          banner.style.setProperty('left', '50%', 'important');
+          banner.style.setProperty('transform', 'translateX(-50%)', 'important');
+          banner.style.setProperty('z-index', '44', 'important');
+          banner.setAttribute('data-wh-pos', '1');
+        }
+
+        /* FIX-ALL4: locked ending tap — announce why, visibly + live.
+           The choice itself is never selected and dialogue never advances. */
+        var lockedToast = document.getElementById('wh-locked-toast');
+        var lockedTimer = null;
+        window.addEventListener('wh-locked-choice', function (e) {
+          var reason = String(e.detail || 'this ending cannot be chosen here.').replace(/^Locked\s*—\s*/i, '');
+          var msg = '🔒 Locked — ' + reason;
+          announceSuppressUntil = Date.now() + 5000;
+          clearTimeout(announceTimer);
+          if (lockedToast) {
+            lockedToast.textContent = msg;
+            lockedToast.style.display = 'block';
+            clearTimeout(lockedTimer);
+            lockedTimer = setTimeout(function () { lockedToast.style.display = 'none'; }, 4200);
+          }
+          lastAnnounced = '';
+          live.textContent = '';
+          setTimeout(function () { live.textContent = msg; }, 30);
+        });
+        /* FIX-ALL4: measured header height (Hide UI + mobile dialogue
+           padding sit below it) and battle framing class (canvas cover
+           on story, 145% in battle so fighters stay in frame). */
+        function syncShellLayout() {
+          var header = document.querySelector('#root header');
+          if (header && !document.documentElement.classList.contains('wh-ui-hidden')) {
+            var hh = Math.round(header.getBoundingClientRect().height);
+            if (hh > 0) document.documentElement.style.setProperty('--wh-header-h', hh + 'px');
+          }
+          document.documentElement.classList.toggle(
+            'wh-battle-open', !!document.querySelector('.wh-battle'));
+        }
+        window.addEventListener('resize', syncShellLayout);
+        window.addEventListener('orientationchange', syncShellLayout);
+        window.addEventListener('resize', syncBanner);
+        window.addEventListener('orientationchange', syncBanner);
+        var observer = new MutationObserver(function () {
+          labelButtons(document);
+          syncUiToggle();
+          boostEndingPortraits();
+          syncBanner(); /* FIX-ALL3: synchronous, before paint — no 1-frame flash */
+          syncShellLayout(); /* FIX-ALL4 */
+          var dialogue = document.querySelector('.wh-dialogue-text');
+          if (dialogue) announce(dialogue.textContent);
+        });
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        labelButtons(document);
+        syncUiToggle();
+        syncBanner();
+        syncShellLayout();
+      })();
+    </script>
+    <script>window.__PLAYGROUND_PREVIEW__ = true;</script>
+    <script>
+      /* FIX-ALL 2026-12-28: boot watchdog — if the game bundle fails to
+         load or stalls, replace the endless spinner with a clear message
+         and a retry button instead of loading forever. */
+      (function () {
+        function bootFailed() {
+          var boot = document.querySelector('#root .boot');
+          if (!boot) return;
+          boot.innerHTML = '<h1>Whole Heart</h1>' +
+            '<p>The game could not finish loading. Check your connection, then try again.</p>' +
+            '<button type="button" id="wh-boot-retry" style="margin-top:8px;padding:10px 22px;border-radius:9999px;border:1px solid rgba(244,63,94,.65);background:rgba(244,63,94,.15);color:#fda4af;font:800 14px ui-sans-system,system-ui,sans-serif;cursor:pointer;">Retry loading</button>';
+          var retry = document.getElementById('wh-boot-retry');
+          if (retry) retry.addEventListener('click', function () { location.reload(); });
+        }
+        window.__whBootFailed = bootFailed;
+        setTimeout(bootFailed, 30000);
+      })();
+    </script>
+    <script src="assets/game-ui3.js" onerror="window.__whBootFailed && window.__whBootFailed()"></script>
+  <script>if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})</script></body>
+</html>
