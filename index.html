@@ -1534,8 +1534,69 @@
           scrollbar-gutter: stable; overscroll-behavior: contain;
         }
       }
+
+      /* ===== FIX-ALL14 2026-12-30 (thirteenth playtest) =====
+         1. Short landscape (568x320) fighters cropped/headless: the
+            canvas (1376x768) was width-fit to 568px, height-clamped
+            to the 268px play area (vertical squash), then lifted
+            -22px, putting heads (canvas y190) under the stat panels.
+            Battle canvas now height-fits at 89% with aspect kept and
+            a small lift, so heads clear the stat row and feet land
+            at the log/actions stack instead of behind it. */
+      @media (max-height: 500px) and (min-aspect-ratio: 1/1) {
+        html.wh-battle-open .wh-play-area > canvas {
+          height: 89% !important; width: auto !important;
+          max-width: 100% !important; max-height: 89% !important;
+          flex: 0 0 auto; transform: translateY(-14px);
+        }
+        /* Banner never sits on the log: shell caps it to the
+           stat-to-log gap; keep it above the battle stack paint
+           order only within that gap. */
+        .wh-banner { max-width: min(92vw, 480px) !important; }
+      }
+      /* 2. 320px opponent plate: name wrapped per-syllable
+         (overflow-wrap:anywhere in a ~100px panel) and the stat
+         row spilled. Panels rebalance (player HP/STA wraps now),
+         names wrap at word boundaries only, stat row wraps. */
+      @media (max-width: 360px) {
+        .wh-battle > div:first-child > div:first-child { flex: 1.05 1 0; }
+        .wh-battle > div:first-child > div:last-child { flex: 0.95 1 0; }
+        .wh-battle > div:first-child span {
+          overflow-wrap: normal !important; word-break: normal !important;
+          hyphens: none;
+        }
+        .wh-battle > div:first-child > div:last-child > div:first-child > span:last-child {
+          font-size: 11px !important; line-height: 1.2;
+        }
+        .wh-battle > div:first-child > div:first-child > div:first-child > span:first-child {
+          font-size: 10.5px !important; line-height: 1.2;
+        }
+        .wh-battle > div:first-child > div:last-child > div:nth-child(3) {
+          flex-wrap: wrap; column-gap: 6px; row-gap: 0; justify-content: flex-end;
+        }
+        .wh-battle > div:first-child > div:last-child > div:nth-child(3) span {
+          font-size: 9px !important; white-space: nowrap;
+        }
+      }
+      /* 3. Touch targets: bundle min-h-[36px] classes beat the
+         element-level 44px rule on specificity, and short-screen
+         rules dropped choice/header buttons to 26-36px (34px
+         measured). Every button is at least 44x44 now. */
+      #root button, #root [role="button"], #root select, #root summary,
+      #root input:not([type="checkbox"], [type="radio"]),
+      #wh-ui-toggle {
+        min-height: 44px !important;
+      }
+      #root button { min-width: 44px !important; }
+      #root div.cursor-pointer { min-height: 44px !important; }
+      /* 4. Swipe/scroll hint pill: smaller, capped width, never
+         wider than the well it describes. */
+      #wh-scroll-hint {
+        max-width: min(78vw, 320px); white-space: normal;
+        text-align: center; font-size: 11.5px; padding: 6px 11px;
+      }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall13-20261229"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall14-20261230"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -1610,10 +1671,16 @@
           'whole_heart_save_v1_slot_3', 'whole_heart_slot_3'
         ];
         function highestUnlocked(currentChapter) {
-          var highest = 1;
-          if (typeof currentChapter === 'number' && currentChapter > highest) highest = currentChapter;
+          /* FIX-ALL14: clamp every source to the book (1-28) — a
+             tampered progress/chapter value (99999) used to be
+             stored back and unlock/display past the last chapter. */
+          var clampCh = function (v) {
+            return typeof v === 'number' && isFinite(v)
+              ? Math.max(1, Math.min(28, Math.floor(v))) : 1;
+          };
+          var highest = clampCh(currentChapter);
           try {
-            var stored = parseInt(localStorage.getItem(PROGRESS_KEY) || '0', 10);
+            var stored = clampCh(parseInt(localStorage.getItem(PROGRESS_KEY) || '0', 10));
             if (stored > highest) highest = stored;
             for (var i = 0; i < SAVE_KEYS.length; i++) {
               var raw = localStorage.getItem(SAVE_KEYS[i]);
@@ -1622,16 +1689,71 @@
               var n = save && (save.chapterNum ||
                 (save.sceneId && /^ch(\d+)_/.test(save.sceneId)
                   ? parseInt(save.sceneId.match(/^ch(\d+)_/)[1], 10) : 0));
+              n = clampCh(n);
               if (n > highest) highest = n;
               if (save && (save.chosenEndingId || save.sceneId === 'scene_end_game' ||
                   save.sceneId === 'scene_grand_epilogue')) highest = 28;
             }
-            if (highest > stored) localStorage.setItem(PROGRESS_KEY, String(highest));
+            if (highest > stored) localStorage.setItem(PROGRESS_KEY, String(Math.min(28, highest)));
           } catch (e) { /* storage unavailable: current chapter still unlocks */ }
           return Math.min(28, highest);
         }
         window.__whChapterUnlocked = function (chapterNum, currentChapter) {
           return chapterNum <= highestUnlocked(currentChapter);
+        };
+        /* FIX-ALL14: one clamp for every save read (slot previews
+           displayed raw LV/AP/money/chapter; string affinity/stats
+           passed the load clamp and turned HUD math into NaN).
+           Returns a sanitized copy or null for non-object saves.
+           All values render through React text (escaped); this
+           keeps types numeric and ranges inside the game. */
+        window.__whClampSave = function (save) {
+          if (!save || typeof save !== 'object' || Array.isArray(save)) return null;
+          var cl = function (v, lo, hi, fb) {
+            return typeof v === 'number' && isFinite(v)
+              ? Math.max(lo, Math.min(hi, Math.floor(v))) : fb;
+          };
+          var obj = function (v) {
+            return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+          };
+          save.stats = obj(save.stats);
+          Object.keys(save.stats).forEach(function (k) {
+            save.stats[k] = cl(save.stats[k], 1, 99, 10);
+          });
+          save.ap = cl(save.ap, 0, 99, 5);
+          save.money = cl(save.money, 0, 9999, 65);
+          save.dojoPoints = cl(save.dojoPoints, 0, 9999, 0);
+          save.confidence = cl(save.confidence, 0, 999, 0);
+          save.insight = cl(save.insight, 0, 999, 0);
+          save.bookChoicesMade = cl(save.bookChoicesMade, 0, 999, 0);
+          save.playerLevel = cl(save.playerLevel, 1, 99, 1);
+          save.playerXp = cl(save.playerXp, 0, 999999, 0);
+          save.chapterNum = cl(save.chapterNum, 1, 28, 1);
+          save.combatItems = obj(save.combatItems);
+          Object.keys(save.combatItems).forEach(function (k) {
+            save.combatItems[k] = cl(save.combatItems[k], 0, 99, 0);
+          });
+          save.purchasedGifts = obj(save.purchasedGifts);
+          save.codexUnlocks = obj(save.codexUnlocks);
+          save.relationships = obj(save.relationships);
+          ['janishaAffinity', 'vanessaAffinity', 'jasmineAffinity',
+           'mikeyLoyalty', 'mikeyCheerPoints'].forEach(function (k) {
+            if (k in save.relationships) {
+              save.relationships[k] = cl(save.relationships[k], 0, 1000, 0);
+            }
+          });
+          var gift = obj(save.relationships.giftAffinityGiven);
+          Object.keys(gift).forEach(function (k) {
+            gift[k] = cl(gift[k], 0, 1000, 0);
+          });
+          save.relationships.giftAffinityGiven = gift;
+          if (typeof save.sceneId !== 'string' ||
+              !/^[a-z0-9_]+$/i.test(save.sceneId)) {
+            save.sceneId = 'ch1_p1_lockers';
+          }
+          if (typeof save.chosenEndingId !== 'string') save.chosenEndingId = null;
+          if (typeof save.chosenStoryEnding !== 'string') save.chosenStoryEnding = null;
+          return save;
         };
 
         var live = document.getElementById('wh-live');
@@ -1908,14 +2030,27 @@
                 Math.max(28, Math.min(gap, 72)) + 'px', 'important');
             }
             var bhGap = banner.getBoundingClientRect().height || bh;
-            top = Math.max(statBottom + 8,
-              Math.min(top, logRect.top - bhGap - 8));
-            if (top < statBottom + 8) top = statBottom + 8;
+            /* FIX-ALL14: banner-over-log overlap — the stat row
+               used to win, so on short landscape the banner bottom
+               sat on the match log. The log wins now: banner bottom
+               never passes log top - 8; when the gap is too small
+               the slim capped card may touch the stat row's lower
+               edge instead of covering log lines. */
+            top = Math.min(top, logRect.top - bhGap - 8);
+            if (gap >= bhGap + 8) top = Math.max(statBottom + 8, top);
+            banner.dataset.whLogTop = String(Math.round(logRect.top));
           }
           /* FIX-ALL11: never anchor off the bottom/top edge on short
              or 320px screens. */
           var bhNow = banner.getBoundingClientRect().height || bh0;
           top = Math.max(8, Math.min(top, window.innerHeight - bhNow - 8));
+          /* FIX-ALL14: re-apply the log ceiling after the viewport
+             clamp (the clamp alone could push the banner back
+             over the log on very short screens). */
+          if (banner.dataset.whLogTop) {
+            top = Math.min(top, Number(banner.dataset.whLogTop) - bhNow - 8);
+            top = Math.max(8, top);
+          }
           banner.style.setProperty('position', 'fixed', 'important');
           banner.style.setProperty('top', Math.round(top) + 'px', 'important');
           banner.style.setProperty('left', '50%', 'important');
@@ -1977,6 +2112,7 @@
            re-arms when the condition clears (next scene/battle). */
         var hintDismissed = {};
         var hintLabel = null;
+        var hintKind = null;
         var hintTimer = null;
         function hideHint() {
           if (scrollHint && scrollHint.style.display !== 'none') scrollHint.style.display = 'none';
@@ -1987,7 +2123,19 @@
           if (label) hintDismissed[label] = true;
           hideHint();
         }
-        if (scrollHint) scrollHint.addEventListener('click', function () { dismissHint(hintLabel); });
+        if (scrollHint) scrollHint.addEventListener('click', function () { dismissHint(hintKind); });
+        /* FIX-ALL14: touching/scrolling the described row or well
+           dismisses the pill immediately — it used to linger over
+           the footer/last choice while the player was already
+           swiping. */
+        document.addEventListener('pointerdown', function (e) {
+          if (!hintKind || !e.target || !e.target.closest) return;
+          if (e.target.closest('#wh-scroll-hint')) return;
+          if (hintKind === 'header' && e.target.closest('#root header')) dismissHint('header');
+          else if (hintKind === 'arena' && e.target.closest('.wh-arena-scroll')) dismissHint('arena');
+          else if (hintKind === 'choices' &&
+              e.target.closest('.wh-dialogue-main > div:last-child > div:nth-child(2)')) dismissHint('choices');
+        }, true);
         function syncScrollHint() {
           if (!scrollHint) return;
           var candidate = null;
@@ -2007,7 +2155,10 @@
                 el.scrollTop + el.clientHeight < el.scrollHeight - 24) {
               candidate = wells[i].label;
               kind = wells[i].kind;
-              if (el.scrollTop > 24) hintDismissed[candidate] = true;
+              /* FIX-ALL14: any real scroll of the well dismisses
+                 its hint for the session (was >24px and re-armed
+                 whenever the candidate flickered to none). */
+              if (el.scrollTop > 8) hintDismissed[kind] = true;
               break;
             }
           }
@@ -2017,20 +2168,17 @@
                 ctrl.scrollLeft + ctrl.clientWidth < ctrl.scrollWidth - 24) {
               candidate = '◀ Swipe header for more controls ▶';
               kind = 'header';
-              if (ctrl.scrollLeft > 24) hintDismissed[candidate] = true;
+              if (ctrl.scrollLeft > 8) hintDismissed[kind] = true;
             }
           }
-          if (!candidate) {
-            hintDismissed = {};
-            hideHint();
-            return;
-          }
-          if (hintDismissed[candidate]) { hideHint(); return; }
+          if (!candidate) { hideHint(); return; }
+          if (hintDismissed[kind]) { hideHint(); return; }
           if (hintLabel !== candidate) {
             hintLabel = candidate;
+            hintKind = kind;
             if (scrollHint.textContent !== candidate) scrollHint.textContent = candidate;
             if (hintTimer) clearTimeout(hintTimer);
-            hintTimer = setTimeout(function () { dismissHint(candidate); }, 6000);
+            hintTimer = setTimeout(function () { dismissHint(kind); }, 5000);
           }
           /* FIX-ALL12: the pill used to pin to the bottom-right corner,
              covering the dialogue footer ("Reading dialogue… / Tap to
@@ -2040,27 +2188,34 @@
              Hide-UI lane on the right), the Arena pill sits just
              above the modal footer, and the choices pill sits inside
              the bottom of the choices well. Never on a footer. */
+          /* FIX-ALL14 placement: pill anchors to the TOP-right
+             inside the thing it describes (header row / Arena well
+             / choices well), clear of the dialogue + Arena footers,
+             the last choice, and the Hide-UI lane on the right.
+             Bottom anchoring covered exactly the rows the player
+             was about to tap. */
           var st = scrollHint.style;
           st.left = 'auto'; st.right = '10px'; st.top = 'auto';
           st.bottom = 'calc(10px + env(safe-area-inset-bottom, 0px))';
           if (kind === 'header') {
             var header = document.querySelector('#root header');
             var hb = header ? header.getBoundingClientRect().bottom : 52;
-            st.left = '10px'; st.right = 'auto';
+            st.right = '64px';
             st.top = Math.round(hb + 6) + 'px'; st.bottom = 'auto';
           } else if (kind === 'arena') {
-            var modal = document.querySelector('.wh-arena-modal');
-            var foot = modal ? modal.lastElementChild : null;
-            if (foot) {
-              var ft = foot.getBoundingClientRect().top;
-              st.bottom = Math.max(10, Math.round(window.innerHeight - ft + 8)) + 'px';
+            var ascroll = document.querySelector('.wh-arena-scroll');
+            if (ascroll) {
+              var ar = ascroll.getBoundingClientRect();
+              st.top = Math.round(ar.top + 6) + 'px'; st.bottom = 'auto';
+              st.right = Math.max(10, Math.round(window.innerWidth - ar.right + 10)) + 'px';
             }
           } else if (kind === 'choices') {
             var well = document.querySelector(
               '.wh-dialogue-main > div:last-child > div:nth-child(2)');
             if (well) {
-              var wb = well.getBoundingClientRect().bottom;
-              st.bottom = Math.max(10, Math.round(window.innerHeight - wb + 8)) + 'px';
+              var wr = well.getBoundingClientRect();
+              st.top = Math.round(wr.top + 6) + 'px'; st.bottom = 'auto';
+              st.right = Math.max(64, Math.round(window.innerWidth - wr.right + 10)) + 'px';
             }
           }
           if (scrollHint.style.display !== 'block') scrollHint.style.display = 'block';
