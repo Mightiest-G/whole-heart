@@ -1595,8 +1595,53 @@
         max-width: min(78vw, 320px); white-space: normal;
         text-align: center; font-size: 11.5px; padding: 6px 11px;
       }
+
+      /* ===== FIX-ALL15 2026-12-30 (fourteenth playtest) =====
+         1. Landscape fighters: 89% height-fit still left heads
+            borderline under the stat plates (568x320 head top
+            ~111px vs plate bottom ~110px; Dante at 844x390).
+            84% + a smaller lift drops heads ~10px clear of the
+            plates while waists stay above the log/actions stack. */
+      @media (max-height: 500px) and (min-aspect-ratio: 1/1) {
+        html.wh-battle-open .wh-play-area > canvas {
+          height: 84% !important; max-height: 84% !important;
+          transform: translateY(-10px);
+        }
+      }
+      /* 2. Canon-bout plates at 320 AND 390: the Hide-UI lane was
+         58px only at <=360 (54px at 390) and plate text could
+         still truncate under it. Lane is 58px through 480px,
+         plate text wraps at word boundaries, stat rows wrap. */
+      @media (max-width: 480px) {
+        .wh-battle > div:first-child { margin-right: 58px; }
+        .wh-battle > div:first-child > div { min-width: 0; }
+        .wh-battle > div:first-child span {
+          overflow-wrap: break-word !important; word-break: normal !important;
+          white-space: normal !important; max-width: 100%;
+        }
+        .wh-battle > div:first-child > div:last-child > div:nth-child(3),
+        .wh-battle > div:first-child > div:first-child > div:nth-child(4) {
+          flex-wrap: wrap; column-gap: 6px; row-gap: 0;
+        }
+      }
+      /* 3. Defense-only banner: it floated centred over the
+         fighters/dialogue ghost text at full opacity. Slimmer,
+         narrower and translucent now — readable, but the scene
+         and ghost text show through instead of being covered. */
+      .wh-battle > div:last-child > div:nth-child(2):not(:last-child) {
+        max-width: min(88vw, 520px);
+        padding: 4px 10px !important; font-size: 10.5px !important;
+        line-height: 1.3; background-color: rgba(6, 40, 28, 0.82) !important;
+        backdrop-filter: blur(2px);
+      }
+      /* 4. Match log: newest line is prepended at the top; give
+         the well bottom padding + scroll padding so the last
+         visible line is never half-clipped by the panel edge. */
+      .wh-battle > div:last-child > div:first-child {
+        padding-bottom: 10px !important; scroll-padding-top: 26px;
+      }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall14-20261230"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall15-20261230"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -1727,7 +1772,11 @@
           save.insight = cl(save.insight, 0, 999, 0);
           save.bookChoicesMade = cl(save.bookChoicesMade, 0, 999, 0);
           save.playerLevel = cl(save.playerLevel, 1, 99, 1);
-          save.playerXp = cl(save.playerXp, 0, 999999, 0);
+          /* FIX-ALL15: XP is progress within the level (next level
+             at 60+40*level, level-ups subtract it), so a legit save
+             always holds XP below that. The old 999999 ceiling let
+             a corrupt save display 999999 XP in the HUD. */
+          save.playerXp = cl(save.playerXp, 0, 59 + 40 * save.playerLevel, 0);
           save.chapterNum = cl(save.chapterNum, 1, 28, 1);
           save.combatItems = obj(save.combatItems);
           Object.keys(save.combatItems).forEach(function (k) {
@@ -1751,6 +1800,20 @@
               !/^[a-z0-9_]+$/i.test(save.sceneId)) {
             save.sceneId = 'ch1_p1_lockers';
           }
+          /* FIX-ALL15: a ch999_* sceneId passed the shape test and
+             leaked a CH 999 title/preview. Chapter scenes must be
+             inside the book (1-28), and chapterNum follows the
+             scene so previews/HUD can never disagree with it. */
+          var sceneCh = save.sceneId.match(/^ch(\d+)_/);
+          if (sceneCh) {
+            var sceneNum = parseInt(sceneCh[1], 10);
+            if (sceneNum < 1 || sceneNum > 28) {
+              save.sceneId = 'ch1_p1_lockers';
+              save.chapterNum = 1;
+            } else {
+              save.chapterNum = sceneNum;
+            }
+          }
           if (typeof save.chosenEndingId !== 'string') save.chosenEndingId = null;
           if (typeof save.chosenStoryEnding !== 'string') save.chosenStoryEnding = null;
           return save;
@@ -1770,6 +1833,42 @@
             live.textContent = '';
             setTimeout(function () { live.textContent = text; }, 30);
           }, 700);
+        }
+        /* FIX-ALL15: battle log lines never reached screen readers
+           (the live region only announced dialogue, and the log
+           itself has no aria-live). Announce each NEWEST log line
+           (Joe's Strike/Guard, enemy hits, results) on its own
+           fast timer so a Joe line and the enemy reply ~750ms
+           later both get spoken instead of replacing each other
+           in the 700ms dialogue debounce. */
+        var lastLogLine = '', lastLogEl = null, logAnnounceTimer = null;
+        function announceLog(text, el) {
+          text = (text || '').replace(/\s+/g, ' ').trim();
+          if (!text || (text === lastLogLine && el === lastLogEl)) return;
+          lastLogLine = text; lastLogEl = el || null;
+          clearTimeout(logAnnounceTimer);
+          logAnnounceTimer = setTimeout(function () {
+            lastAnnounced = text;
+            live.textContent = '';
+            setTimeout(function () { live.textContent = text; }, 30);
+          }, 120);
+        }
+        function syncBattleLogAria() {
+          var log = document.querySelector(
+            '.wh-battle > div:last-child > div:first-child');
+          if (!log) { lastLogLine = ''; lastLogEl = null; return; }
+          if (!log.dataset.whLogAria) {
+            log.dataset.whLogAria = '1';
+            log.setAttribute('aria-label', 'Match log, newest first');
+            log.setAttribute('tabindex', '0');
+            /* Seed with the opening line so entering a battle does
+               not announce stale text; only new lines speak. */
+            var first = log.children[1];
+            lastLogLine = first ? first.textContent.replace(/\s+/g, ' ').trim() : '';
+            lastLogEl = first || null;
+          }
+          var newest = log.children[1];
+          if (newest) announceLog(newest.textContent, newest);
         }
         /* FIX-ALL2: every lucide icon the game uses maps to its real
            action; an unknown icon is NEVER labelled "Close" (that was
@@ -1932,7 +2031,7 @@
            toggle leaves the tab order / accessibility tree entirely
            instead of sitting invisible-but-present. */
         var uiToggleBtn = document.getElementById('wh-ui-toggle');
-        function syncUiToggle() {
+        function modalIsOpen() {
           var modalOpen = !!document.querySelector('#root div[class*="z-[100]"]');
           if (!modalOpen) {
             var overlays = document.querySelectorAll('#root div[style*="z-index:"]');
@@ -1962,6 +2061,10 @@
               }
             }
           }
+          return modalOpen;
+        }
+        function syncUiToggle() {
+          var modalOpen = modalIsOpen();
           if (uiToggleBtn) uiToggleBtn.style.display = modalOpen ? 'none' : '';
           /* In-game Hide/Show pill (when the bundle renders one) too. */
           var pills = document.querySelectorAll(
@@ -2039,6 +2142,11 @@
             top = Math.min(top, logRect.top - bhGap - 8);
             if (gap >= bhGap + 8) top = Math.max(statBottom + 8, top);
             banner.dataset.whLogTop = String(Math.round(logRect.top));
+          } else {
+            /* FIX-ALL15: no log (dialogue) — a stale ceiling from
+               the last battle pushed the banner over dialogue
+               ghost text. Clear it; dialogue banners anchor low. */
+            delete banner.dataset.whLogTop;
           }
           /* FIX-ALL11: never anchor off the bottom/top edge on short
              or 320px screens. */
@@ -2172,6 +2280,11 @@
             }
           }
           if (!candidate) { hideHint(); return; }
+          /* FIX-ALL15: the pill floated over the Shop modal at
+             320px (and Joe's portrait in landscape) — only the
+             Arena well's own pill may show while a modal is open;
+             header/choices hints step aside until it closes. */
+          if (kind !== 'arena' && modalIsOpen()) { hideHint(); return; }
           if (hintDismissed[kind]) { hideHint(); return; }
           if (hintLabel !== candidate) {
             hintLabel = candidate;
@@ -2255,6 +2368,7 @@
             syncScrollHint();
             var dialogue = document.querySelector('.wh-dialogue-text');
             if (dialogue) announce(dialogue.textContent);
+            syncBattleLogAria();
           });
         }
         var observer = new MutationObserver(function (mutations) {
@@ -2319,11 +2433,23 @@
           if (!st) { st = { pinned: true, lastText: '' }; wells.set(el, st); }
           return st;
         }
+        function isBattleLog(el) {
+          return el && el.parentElement && el.parentElement.parentElement &&
+            el.parentElement.parentElement.classList &&
+            el.parentElement.parentElement.classList.contains('wh-battle') &&
+            el === el.parentElement.firstElementChild;
+        }
         document.addEventListener('scroll', function (e) {
           var el = e.target;
           if (!isWell(el) || !el.scrollHeight) return;
           var st = state(el);
-          st.pinned = el.scrollTop + el.clientHeight >= el.scrollHeight - 48;
+          /* FIX-ALL15: the match log PREPENDS its newest line at
+             the top, so "pinned" there means near the top. The
+             old bottom-pin scrolled the newest line out of view
+             (last line clipped/hidden) on every exchange. */
+          st.pinned = isBattleLog(el)
+            ? el.scrollTop <= 48
+            : el.scrollTop + el.clientHeight >= el.scrollHeight - 48;
         }, true);
         function follow(el) {
           if (!el || el.scrollHeight <= el.clientHeight + 4) return;
@@ -2332,7 +2458,8 @@
           if (text === st.lastText) return;
           var grew = text.length >= st.lastText.length;
           st.lastText = text;
-          if (st.pinned && grew) el.scrollTop = el.scrollHeight;
+          if (!st.pinned || !grew) return;
+          el.scrollTop = isBattleLog(el) ? 0 : el.scrollHeight;
         }
         var followQueued = false;
         var obs = new MutationObserver(function () {
