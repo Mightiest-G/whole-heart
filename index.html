@@ -1699,6 +1699,20 @@
       html.wh-hint-header .wh-dialogue-main { padding-top: 40px !important; }
       /* 5. Signature cut-in (top-1/4 strip) shrank on short /
          narrow screens so it stops covering plates + log. */
+      /* ===== FIX-ALL17 2026-12-30 (sixteenth playtest) =====
+         Landscape fighters were vertically SQUASHED: the bundle
+         sets an inline canvas width and fixall16 forced height
+         80%, so both dimensions were definite and the aspect
+         ratio was ignored (~20% vertical squash at 568x320).
+         Width goes auto so height-fit preserves aspect; heads
+         keep the fixall16 clearance, bodies stop distorting. */
+      @media (max-height: 500px) and (min-aspect-ratio: 1/1) {
+        html.wh-battle-open .wh-play-area > canvas {
+          height: 80% !important; max-height: 80% !important;
+          width: auto !important; max-width: 100% !important;
+          transform: translateY(-6px);
+        }
+      }
       @media (max-height: 500px), (max-width: 480px) {
         #root div[class*="top-1/4"] > div { padding: 6px 12px !important; }
         #root div[class*="top-1/4"] h3 { font-size: 15px !important; line-height: 1.2; }
@@ -1708,7 +1722,7 @@
         }
       }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall16-20261230"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall17-20261230"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -1791,6 +1805,12 @@
           'ending_4_triple_crown', 'ending_5_lone_fist',
           'ending_6_kodokan_master'
         ];
+        /* FIX-ALL17: the 233 real scene ids (extracted from the
+           bundle). A corrupt slot with a plausible-but-fake scene
+           ("ch28_p1_fake") used to unlock chapter 28 and preview
+           as CH28 while the loader fell back to Ch1. Unknown
+           scenes now count for nothing and clamp to Ch1. */
+        var VALID_SCENES = new Set(('ch10_p10_chapter_close ch10_p1_route_attack ch10_p2_released ch10_p3_street_fight ch10_p4_grocery ch10_p5_nessa_book ch10_p6_mailbag ch10_p7_burnett_vance ch10_p8_uncle_sober ch10_p9_warehouse_lesson ch11_p1_warehouse_follow ch11_p2_lethal_discovery ch11_p3_jasiah_approval ch11_p4_weeks_routine ch11_p5_vanessa_asks ch11_p6_charm_bracelet ch11_p7_burnett_advice ch11_p8_chapter_close ch12_p1_christmas_eve ch12_p2_vanessa_arrives ch12_p3_parking_lot ch12_p4_the_jacket ch12_p5_christmas_morning ch12_p6_mikeys_house ch12_p7_ribbon ch12_p8_chapter_close ch13_p1_week_passes ch13_p2_mikey_call ch13_p3_stop_by ch13_p4_the_door ch13_p5_the_rasp ch13_p6_paramedics ch13_p7_the_run ch14_p1_warehouse_door ch14_p2_the_questions ch14_p3_janisha_storms ch14_p4_the_crate ch14_p5_vietnam ch14_p6_the_blackout ch14_p7_vance_parents ch14_p8_chapter_close ch15_p10_burnett_fight ch15_p11_joe_dies ch15_p12_farewell ch15_p13_joe_dies_janisha ch15_p14_farewell_janisha ch15_p1_janisha_charges ch15_p2_tackle ch15_p3_deflect ch15_p4_flashback ch15_p5_pinned ch15_p6_together ch15_p7_warehouse_fight ch15_p8_blackout ch15_p9_burnett_turns ch16_p1_hospital_wake ch16_p2_janisha_visits ch16_p3_the_jacket ch16_p4_replay ch16_p5_mikey_vanessa ch16_p6_discharge ch16_p7_the_note ch17_p1_snowball ch17_p2_snowman ch17_p3_jasmine ch17_p4_forget ch17_p5_the_news ch17_p6_uncle_dead ch17_p7_police ch17_p8_chapter_close ch18_p1_outside_her_house ch18_p2_the_door ch18_p3_the_box ch18_p4_the_question ch18_p5_the_number ch18_p6_mikey_call ch18_p7_go_get_her ch18_p8_chapter_close ch19_p1_months_passed ch19_p2_training_alone ch19_p3_the_gym ch19_p4_intense_training ch19_p5_tournament_day ch19_p6_roster_boards ch19_p7_power_couple ch19_p8_the_venue ch1_p1_lockers ch1_p1b_bullies_corner ch1_p2_calm_stand ch1_p2_push_square ch1_p2_witty_distract ch1_p2b_choice_engagement ch1_p3_brawl_trigger ch1_p4_lock_breaks ch1_p4b_dante_threat ch1_p5_mikey_gratitude ch1_p6_vending_machine ch1_p7_aftermath ch20_p1_inside_venue ch20_p2_fighters_gather ch20_p3_janisha_spotted ch20_p4_the_ring ch20_p5_bracket_calls ch20_p6_burnett_absent ch20_p7_first_bell ch21_p1_arena_tunnel ch21_p2_pre_match_focus ch21_p2a_mokuso_breath ch21_p2b_dynamic_warmup ch21_p2c_encourage_mikey ch21_p3_tunnel_bell ch21_p4_tactical_choice ch21_p4b_first_round_bout ch21_p5_first_round_win ch21_p6_chapter_close ch22_p1_womens_bracket_open ch22_p2_corner_coaching_choice ch22_p3_vanessa_bout_combat ch22_p4_one_punch_ko ch23_p1_mikey_bout ch23_p2_mikey_corner_choice ch23_p3_the_trick ch23_p4_aftermath ch23_p5_chapter_close ch24_p1_vanessa_vs_jasmine_semifinals ch24_p2_joe_perspective_choice ch24_p3_semifinal_clash_combat ch24_p4_semifinal_aftermath ch24_p5_chapter_close ch25_p1_janisha_semifinals_masterclass ch25_p2_ringside_reaction_choice ch25_p3_janisha_masterclass_bout ch25_p4_tunnel_embrace ch25_p5_chapter_close ch26_p1_womens_grand_final ch26_p2_janisha_steps_into_cage ch26_p3_ring_coaching_choice ch26_p4_womens_finals_bout ch26_p4b_roundhouse_ko ch26_p4c_the_nod ch26_p5_janisha_crowned_champion ch27_p1_grand_arena_walkout ch27_p2_the_entourage ch27_p3_jasiah_steps_out ch27_p4_walkout_demeanor_choice ch27_p5_octagon_doors_shut ch28_ending_1_whole_heart ch28_ending_2_vanessa ch28_ending_3_champions_lincoln ch28_ending_4_triple_crown ch28_ending_5_jasmine ch28_ending_7_community_dojo ch28_ending_7_kodokan_master ch28_p1_championship_clash ch28_p2_shadow_surge ch28_p3_decisive_throw_choice ch28_p4_final_battle_encounter ch28_p5_waist_hook_slam_victory ch2_p1_bed_alone ch2_p2_burnett_job ch2_p3_bruises ch2_p4_the_offer ch2_p5_six_sharp ch2_p6_chapter_close ch3_p1_warehouse_dawn ch3_p2_throws ch3_p3_grip_escapes ch3_p3b_first_spar ch3_p4_janisha_alley ch3_p5_mikey_lockers ch3_p6_lunch_bench ch3_p7_dante_yard ch3_p8_the_promise ch4_p1_park_kicks ch4_p2_locker_grab ch4_p3_days_home ch4_p3b_second_spar ch4_p4_mom_confrontation ch4_p5_door_slam ch5_p10_chapter_close ch5_p1_days_low ch5_p2_mikey_pinned ch5_p3_janisha_rescue ch5_p4_wallet_taken ch5_p5_sober_argument ch5_p6_vending_wallet ch5_p7_park_spar ch5_p8_burnett_reveal ch5_p9_spar_janisha ch6_p10_tournament_offer ch6_p1_weeks_training ch6_p2_drunk_confronts ch6_p3_street_fighter ch6_p4_alley_morning ch6_p5_parking_lot ch6_p6_mail_harass ch6_p7_beatdown_trigger ch6_p8_couch ch6_p9_days_blurred ch7_p1_bike_chain ch7_p2_vanessa_arrives ch7_p3_dibs ch7_p4_mikey_hypes ch7_p5_sign_up ch7_p6_training_intensifies ch7_p7_doorway ch7_p8_tournament_eve ch8_p10_janisha_karate ch8_p11_vanessa_jasmine ch8_p12_final ch8_p13_double_ko ch8_p14_mikey_asks ch8_p1_community_center ch8_p2_registration ch8_p3_joe_match ch8_p4_ko_loss ch8_p5_jasiah_debut ch8_p6_janisha_onekick ch8_p7_vanessa_tigerclaw ch8_p8_burnett_four ch8_p9_vanessa_wingchun ch9_p10_visitors ch9_p11_next_bed ch9_p1_dante_shakedown ch9_p2_mikey_jumped ch9_p3_burnett_observant ch9_p4_vanessa_route ch9_p5_dante_alley ch9_p6_jasiah_arrives ch9_p7_brawl_trigger ch9_p8_brawl_aftermath ch9_p9_hospital scene_grand_epilogue').split(' '));
         function validChapter(v) {
           return typeof v === 'number' && isFinite(v) &&
             Math.floor(v) === v && v >= 1 && v <= 28 ? v : 0;
@@ -1815,7 +1835,8 @@
               var save = JSON.parse(raw);
               if (!save || typeof save !== 'object' || Array.isArray(save)) continue;
               var n = 0;
-              var sceneCh = typeof save.sceneId === 'string'
+              var sceneCh = typeof save.sceneId === 'string' &&
+                  VALID_SCENES.has(save.sceneId)
                 ? save.sceneId.match(/^ch(\d+)_/) : null;
               if (sceneCh) n = validChapter(parseInt(sceneCh[1], 10));
               else if (save.sceneId === 'scene_grand_epilogue' ||
@@ -1838,6 +1859,17 @@
            keeps types numeric and ranges inside the game. */
         window.__whClampSave = function (save) {
           if (!save || typeof save !== 'object' || Array.isArray(save)) return null;
+          /* FIX-ALL17: whitelist top-level keys too — junk fields
+             from a corrupt slot rode through into previews. */
+          var SAVE_FIELDS = ['sceneId', 'chapterNum', 'chapterTitle',
+            'stats', 'ap', 'money', 'dojoPoints', 'combatItems',
+            'purchasedGifts', 'codexUnlocks', 'relationships',
+            'confidence', 'insight', 'chosenStoryEnding',
+            'chosenEndingId', 'bookChoicesMade', 'playerLevel',
+            'playerXp', 'timestamp'];
+          Object.keys(save).forEach(function (k) {
+            if (SAVE_FIELDS.indexOf(k) === -1) delete save[k];
+          });
           var cl = function (v, lo, hi, fb) {
             return typeof v === 'number' && isFinite(v)
               ? Math.max(lo, Math.min(hi, Math.floor(v))) : fb;
@@ -1906,8 +1938,13 @@
           rel.giftAffinityGiven = gift;
           save.relationships = rel;
           if (typeof save.sceneId !== 'string' ||
-              !/^[a-z0-9_]+$/i.test(save.sceneId)) {
+              !/^[a-z0-9_]+$/i.test(save.sceneId) ||
+              (save.sceneId !== 'scene_end_game' &&
+               !VALID_SCENES.has(save.sceneId))) {
+            /* FIX-ALL17: fake-but-plausible scenes clamp to Ch1
+               (scene_end_game is a real terminal id, kept). */
             save.sceneId = 'ch1_p1_lockers';
+            save.chapterNum = 1;
           }
           /* FIX-ALL15: a ch999_* sceneId passed the shape test and
              leaked a CH 999 title/preview. Chapter scenes must be
@@ -1979,12 +2016,15 @@
           }
           var tail = srQueue[srQueue.length - 1];
           if (tail && tail.text === text) return;
-          if (srQueue.length > 6) {
-            /* Never drop log/locked; drop oldest dialogue first. */
+          if (srQueue.length > 12) {
+            /* FIX-ALL17: a 9-line battle burst used to drop log
+               lines at the old cap of 6 (hit #2 never spoken).
+               Cap is 12 and log/locked are NEVER dropped — only
+               a pending dialogue item makes room, and new
+               dialogue yields to a full log queue. */
             var di = srQueue.findIndex(function (i) { return i.kind === 'dialogue'; });
             if (di !== -1) srQueue.splice(di, 1);
             else if (kind === 'dialogue') return;
-            else srQueue.shift();
           }
           srQueue.push({ text: text, kind: kind });
           srPump();
@@ -2350,6 +2390,7 @@
            The choice itself is never selected and dialogue never advances. */
         var lockedToast = document.getElementById('wh-locked-toast');
         var lockedTimer = null;
+        var lastLockedMsg = '', lastLockedAt = 0;
         window.addEventListener('wh-locked-choice', function (e) {
           var reason = String(e.detail || 'this ending cannot be chosen here.').replace(/^Locked\s*—\s*/i, '');
           var msg = '🔒 Locked — ' + reason;
@@ -2371,6 +2412,14 @@
             clearTimeout(lockedTimer);
             lockedTimer = setTimeout(function () { lockedToast.style.display = 'none'; }, 4200);
           }
+          /* FIX-ALL17: burst taps on the same locked ending only
+             extend the toast — clearing lastAnnounced on every
+             tap defeated the dedupe and re-spoke the reason. */
+          if (msg === lastLockedMsg && Date.now() - lastLockedAt < 4200) {
+            lastLockedAt = Date.now();
+            return;
+          }
+          lastLockedMsg = msg; lastLockedAt = Date.now();
           /* Jump the SR queue: clear pending dialogue/log so the
              reason is the next thing spoken, exactly once. */
           srQueue = srQueue.filter(function (i) { return i.kind === 'locked'; });
@@ -2579,7 +2628,18 @@
             syncBanner();
             syncScrollHint();
             var dialogue = document.querySelector('.wh-dialogue-text');
-            if (dialogue) announce(dialogue.textContent);
+            if (dialogue) {
+              /* FIX-ALL17: dialogue was announced bare — a screen
+                 reader user heard the line but not who said it.
+                 Prefix the nameplate speaker when present. */
+              var plate = document.querySelector(
+                '.wh-dialogue-main [class*="from-red-600"] span');
+              var speaker = plate
+                ? plate.textContent.replace(/\s+/g, ' ').trim() : '';
+              announce(speaker && speaker.length <= 40
+                ? speaker + ': ' + dialogue.textContent
+                : dialogue.textContent);
+            }
             syncBattleLogAria();
           });
         }
