@@ -1640,8 +1640,75 @@
       .wh-battle > div:last-child > div:first-child {
         padding-bottom: 10px !important; scroll-padding-top: 26px;
       }
+
+      /* ===== FIX-ALL16 2026-12-30 (fifteenth playtest) =====
+         1. Short landscape fighters: 84% canvas still put heads
+            ~9px from the plates and waists behind the log stack.
+            80% + a 6px lift drops heads ~16px clear and raises
+            feet; the move banner narrows so both fighters' sides
+            stay visible beside it. */
+      @media (max-height: 500px) and (min-aspect-ratio: 1/1) {
+        html.wh-battle-open .wh-play-area > canvas {
+          height: 80% !important; max-height: 80% !important;
+          transform: translateY(-6px);
+        }
+        .wh-banner { max-width: min(76vw, 440px) !important; }
+        /* Dialogue/ending stack reserves the Hide-UI lane in
+           landscape too — the first ending choice used to slide
+           under the toggle at 568x320. */
+        .wh-dialogue-main > div:last-child { margin-right: 58px; }
+        /* Defense banner: one slim line in landscape (full text
+           is in the Guard log line + SR announcement). */
+        .wh-battle > div:last-child > div:nth-child(2):not(:last-child) {
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+      }
+      /* 2. 320px plate: opponent name wrapped to 4 lines in the
+         narrower panel while HP/STA numbers could wrap mid-value
+         (the <=480 white-space:normal rule). Opponent panel gets
+         the wider share now, names wrap at words, numbers never
+         wrap. */
+      @media (max-width: 360px) {
+        .wh-battle > div:first-child > div:first-child { flex: 0.92 1 0; }
+        .wh-battle > div:first-child > div:last-child { flex: 1.08 1 0; }
+        .wh-battle > div:first-child > div:last-child > div:first-child > span:last-child {
+          font-size: 10.5px !important;
+        }
+      }
+      @media (max-width: 480px) {
+        .wh-battle > div:first-child > div:first-child > div:nth-child(4) span,
+        .wh-battle > div:first-child > div:last-child > div:nth-child(3) span {
+          white-space: nowrap !important;
+        }
+      }
+      /* 3. Match log last visible line hard-clipped mid-glyph at
+         the panel edge: fade the bottom edge so a partial line
+         reads as "more below" instead of broken text. Newest
+         line (top) is never faded. */
+      .wh-battle > div:last-child > div:first-child {
+        -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent 100%);
+        mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent 100%);
+      }
+      /* 4. Swipe/scroll pill reserves its own lane instead of
+         floating over the first choice / venue card / portrait:
+         the shell adds .wh-hint-lane to the well it describes
+         (padding pushes content below the pill) and
+         .wh-hint-header to <html> (dialogue portrait band
+         shrinks below the pill). */
+      .wh-hint-lane { padding-top: 38px !important; scroll-padding-top: 38px; }
+      html.wh-hint-header .wh-dialogue-main { padding-top: 40px !important; }
+      /* 5. Signature cut-in (top-1/4 strip) shrank on short /
+         narrow screens so it stops covering plates + log. */
+      @media (max-height: 500px), (max-width: 480px) {
+        #root div[class*="top-1/4"] > div { padding: 6px 12px !important; }
+        #root div[class*="top-1/4"] h3 { font-size: 15px !important; line-height: 1.2; }
+        #root div[class*="top-1/4"] p { font-size: 10.5px !important; }
+        #root div[class*="top-1/4"] [class*="w-16"] {
+          width: 40px !important; height: 40px !important;
+        }
+      }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall15-20261230"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall16-20261230"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -1715,33 +1782,50 @@
           'whole_heart_save_v1_slot_2', 'whole_heart_slot_2',
           'whole_heart_save_v1_slot_3', 'whole_heart_slot_3'
         ];
+        /* FIX-ALL16: only the seven real ending ids count as an
+           ending (a corrupt save with chosenEndingId:"bogus" or a
+           bare scene_end_game used to unlock all 28 chapters). */
+        var ENDING_IDS = [
+          'ending_0_whole_heart', 'ending_1_janisha',
+          'ending_2_vanessa', 'ending_3_jasmine',
+          'ending_4_triple_crown', 'ending_5_lone_fist',
+          'ending_6_kodokan_master'
+        ];
+        function validChapter(v) {
+          return typeof v === 'number' && isFinite(v) &&
+            Math.floor(v) === v && v >= 1 && v <= 28 ? v : 0;
+        }
         function highestUnlocked(currentChapter) {
-          /* FIX-ALL14: clamp every source to the book (1-28) — a
-             tampered progress/chapter value (99999) used to be
-             stored back and unlock/display past the last chapter. */
-          var clampCh = function (v) {
-            return typeof v === 'number' && isFinite(v)
-              ? Math.max(1, Math.min(28, Math.floor(v))) : 1;
-          };
-          var highest = clampCh(currentChapter);
+          /* FIX-ALL16: corrupt values are REJECTED, not clamped
+             into unlocks — progress "999" used to clamp to 28 and
+             unlock the whole book, and a chapterNum that
+             disagreed with its sceneId won over the scene. The
+             scene a save actually sits in is the authority;
+             chapterNum only counts when there is no chapter
+             scene (grand epilogue / a real chosen ending). */
+          var highest = validChapter(currentChapter) || 1;
           try {
-            var stored = clampCh(parseInt(localStorage.getItem(PROGRESS_KEY) || '0', 10));
+            var storedRaw = localStorage.getItem(PROGRESS_KEY) || '';
+            var stored = /^[0-9]+$/.test(storedRaw)
+              ? validChapter(parseInt(storedRaw, 10)) : 0;
             if (stored > highest) highest = stored;
             for (var i = 0; i < SAVE_KEYS.length; i++) {
               var raw = localStorage.getItem(SAVE_KEYS[i]);
               if (!raw) continue;
               var save = JSON.parse(raw);
-              var n = save && (save.chapterNum ||
-                (save.sceneId && /^ch(\d+)_/.test(save.sceneId)
-                  ? parseInt(save.sceneId.match(/^ch(\d+)_/)[1], 10) : 0));
-              n = clampCh(n);
+              if (!save || typeof save !== 'object' || Array.isArray(save)) continue;
+              var n = 0;
+              var sceneCh = typeof save.sceneId === 'string'
+                ? save.sceneId.match(/^ch(\d+)_/) : null;
+              if (sceneCh) n = validChapter(parseInt(sceneCh[1], 10));
+              else if (save.sceneId === 'scene_grand_epilogue' ||
+                  ENDING_IDS.indexOf(save.chosenEndingId) !== -1) n = 28;
+              else if (!save.sceneId) n = validChapter(save.chapterNum);
               if (n > highest) highest = n;
-              if (save && (save.chosenEndingId || save.sceneId === 'scene_end_game' ||
-                  save.sceneId === 'scene_grand_epilogue')) highest = 28;
             }
-            if (highest > stored) localStorage.setItem(PROGRESS_KEY, String(Math.min(28, highest)));
+            if (highest > stored) localStorage.setItem(PROGRESS_KEY, String(highest));
           } catch (e) { /* storage unavailable: current chapter still unlocks */ }
-          return Math.min(28, highest);
+          return highest;
         }
         window.__whChapterUnlocked = function (chapterNum, currentChapter) {
           return chapterNum <= highestUnlocked(currentChapter);
@@ -1761,9 +1845,15 @@
           var obj = function (v) {
             return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
           };
-          save.stats = obj(save.stats);
-          Object.keys(save.stats).forEach(function (k) {
-            save.stats[k] = cl(save.stats[k], 1, 99, 10);
+          /* FIX-ALL16: whitelist keys — unknown stat/item/gift
+             keys (and nested objects in boolean maps) used to
+             pass through into HUD/shop rendering. */
+          var STAT_KEYS = ['strength', 'agility', 'attack', 'defense',
+            'vitality', 'stamina', 'charisma', 'aura'];
+          var rawStats = obj(save.stats);
+          save.stats = {};
+          STAT_KEYS.forEach(function (k) {
+            if (k in rawStats) save.stats[k] = cl(rawStats[k], 1, 99, 10);
           });
           save.ap = cl(save.ap, 0, 99, 5);
           save.money = cl(save.money, 0, 9999, 65);
@@ -1778,12 +1868,22 @@
              a corrupt save display 999999 XP in the HUD. */
           save.playerXp = cl(save.playerXp, 0, 59 + 40 * save.playerLevel, 0);
           save.chapterNum = cl(save.chapterNum, 1, 28, 1);
-          save.combatItems = obj(save.combatItems);
-          Object.keys(save.combatItems).forEach(function (k) {
-            save.combatItems[k] = cl(save.combatItems[k], 0, 99, 0);
+          var rawItems = obj(save.combatItems);
+          save.combatItems = {};
+          Object.keys(rawItems).slice(0, 32).forEach(function (k) {
+            if (/^[a-zA-Z0-9_-]{1,40}$/.test(k)) {
+              save.combatItems[k] = cl(rawItems[k], 0, 99, 0);
+            }
           });
-          save.purchasedGifts = obj(save.purchasedGifts);
-          save.codexUnlocks = obj(save.codexUnlocks);
+          var boolMap = function (v) {
+            var src = obj(v), out = {};
+            Object.keys(src).slice(0, 64).forEach(function (k) {
+              if (/^[a-zA-Z0-9_-]{1,40}$/.test(k)) out[k] = src[k] === true;
+            });
+            return out;
+          };
+          save.purchasedGifts = boolMap(save.purchasedGifts);
+          save.codexUnlocks = boolMap(save.codexUnlocks);
           save.relationships = obj(save.relationships);
           ['janishaAffinity', 'vanessaAffinity', 'jasmineAffinity',
            'mikeyLoyalty', 'mikeyCheerPoints'].forEach(function (k) {
@@ -1791,11 +1891,20 @@
               save.relationships[k] = cl(save.relationships[k], 0, 1000, 0);
             }
           });
-          var gift = obj(save.relationships.giftAffinityGiven);
-          Object.keys(gift).forEach(function (k) {
-            gift[k] = cl(gift[k], 0, 1000, 0);
+          var rawGift = obj(save.relationships.giftAffinityGiven);
+          var gift = {};
+          ['janisha', 'vanessa', 'jasmine'].forEach(function (k) {
+            if (k in rawGift) gift[k] = cl(rawGift[k], 0, 1000, 0);
           });
           save.relationships.giftAffinityGiven = gift;
+          /* Drop any other relationship keys a corrupt save added. */
+          var rel = {};
+          ['janishaAffinity', 'vanessaAffinity', 'jasmineAffinity',
+           'mikeyLoyalty', 'mikeyCheerPoints'].forEach(function (k) {
+            if (k in save.relationships) rel[k] = save.relationships[k];
+          });
+          rel.giftAffinityGiven = gift;
+          save.relationships = rel;
           if (typeof save.sceneId !== 'string' ||
               !/^[a-z0-9_]+$/i.test(save.sceneId)) {
             save.sceneId = 'ch1_p1_lockers';
@@ -1814,61 +1923,131 @@
               save.chapterNum = sceneNum;
             }
           }
-          if (typeof save.chosenEndingId !== 'string') save.chosenEndingId = null;
-          if (typeof save.chosenStoryEnding !== 'string') save.chosenStoryEnding = null;
+          if (ENDING_IDS.indexOf(save.chosenEndingId) === -1) {
+            save.chosenEndingId = null;
+          }
+          if (typeof save.chosenStoryEnding !== 'string') {
+            save.chosenStoryEnding = null;
+          } else {
+            save.chosenStoryEnding = save.chosenStoryEnding.slice(0, 200);
+          }
+          if (typeof save.chapterTitle !== 'string') save.chapterTitle = '';
+          else save.chapterTitle = save.chapterTitle.slice(0, 120);
+          save.timestamp = cl(save.timestamp, 0, 4102444800000, 0);
           return save;
         };
 
         var live = document.getElementById('wh-live');
-        var lastAnnounced = '', announceTimer = null;
+        /* FIX-ALL16: ONE announcement queue for dialogue, battle
+           log and locked-ending reasons. They used to run on
+           separate timers writing the same live region, so a
+           dialogue timer could overwrite a log line (or a locked
+           reason), and two log lines inside 120ms lost the
+           first (Joe's hit replaced by the enemy reply). Now:
+           log/locked items queue in order and are never dropped,
+           a pending dialogue item is replaced by newer dialogue
+           (typewriter/scene changes never speak stale text),
+           locked reasons jump the queue and clear pending
+           dialogue, and items are spaced so the screen reader
+           can actually start each one. */
+        var srQueue = [], srTimer = null, srBusyUntil = 0;
+        var lastAnnounced = '', lastAnnouncedAt = 0;
+        var announceTimer = null;
         var announceSuppressUntil = 0;
+        function srPump() {
+          if (srTimer || !srQueue.length) return;
+          var wait = Math.max(0, srBusyUntil - Date.now());
+          srTimer = setTimeout(function () {
+            srTimer = null;
+            var item = srQueue.shift();
+            if (!item) return;
+            if (item.text === lastAnnounced &&
+                Date.now() - lastAnnouncedAt < 4000) { srPump(); return; }
+            lastAnnounced = item.text;
+            lastAnnouncedAt = Date.now();
+            live.textContent = '';
+            setTimeout(function () { live.textContent = item.text; }, 30);
+            srBusyUntil = Date.now() + (item.kind === 'dialogue' ? 1100 : 850);
+            srPump();
+          }, wait);
+        }
+        function srEnqueue(text, kind) {
+          text = (text || '').replace(/\s+/g, ' ').trim();
+          if (!text) return;
+          if (kind === 'dialogue') {
+            srQueue = srQueue.filter(function (i) { return i.kind !== 'dialogue'; });
+          }
+          var tail = srQueue[srQueue.length - 1];
+          if (tail && tail.text === text) return;
+          if (srQueue.length > 6) {
+            /* Never drop log/locked; drop oldest dialogue first. */
+            var di = srQueue.findIndex(function (i) { return i.kind === 'dialogue'; });
+            if (di !== -1) srQueue.splice(di, 1);
+            else if (kind === 'dialogue') return;
+            else srQueue.shift();
+          }
+          srQueue.push({ text: text, kind: kind });
+          srPump();
+        }
         function announce(text) {
           if (Date.now() < announceSuppressUntil) return;
           text = (text || '').replace(/\s+/g, ' ').trim();
-          if (!text || text === lastAnnounced) return;
+          if (!text) return;
           clearTimeout(announceTimer);
           announceTimer = setTimeout(function () {
-            if (text === lastAnnounced) return;
-            lastAnnounced = text;
-            live.textContent = '';
-            setTimeout(function () { live.textContent = text; }, 30);
+            if (Date.now() < announceSuppressUntil) return;
+            srEnqueue(text, 'dialogue');
           }, 700);
         }
-        /* FIX-ALL15: battle log lines never reached screen readers
-           (the live region only announced dialogue, and the log
-           itself has no aria-live). Announce each NEWEST log line
-           (Joe's Strike/Guard, enemy hits, results) on its own
-           fast timer so a Joe line and the enemy reply ~750ms
-           later both get spoken instead of replacing each other
-           in the 700ms dialogue debounce. */
-        var lastLogLine = '', lastLogEl = null, logAnnounceTimer = null;
+        var lastLogLine = '', lastLogEl = null;
         function announceLog(text, el) {
           text = (text || '').replace(/\s+/g, ' ').trim();
           if (!text || (text === lastLogLine && el === lastLogEl)) return;
           lastLogLine = text; lastLogEl = el || null;
-          clearTimeout(logAnnounceTimer);
-          logAnnounceTimer = setTimeout(function () {
-            lastAnnounced = text;
-            live.textContent = '';
-            setTimeout(function () { live.textContent = text; }, 30);
-          }, 120);
+          srEnqueue(text, 'log');
         }
+        var seenLogEls = new Set();
         function syncBattleLogAria() {
           var log = document.querySelector(
             '.wh-battle > div:last-child > div:first-child');
-          if (!log) { lastLogLine = ''; lastLogEl = null; return; }
+          if (!log) {
+            lastLogLine = ''; lastLogEl = null;
+            if (seenLogEls.size) seenLogEls.clear();
+            return;
+          }
           if (!log.dataset.whLogAria) {
             log.dataset.whLogAria = '1';
             log.setAttribute('aria-label', 'Match log, newest first');
             log.setAttribute('tabindex', '0');
-            /* Seed with the opening line so entering a battle does
+            /* Seed every existing line so entering a battle does
                not announce stale text; only new lines speak. */
+            for (var s = 1; s < log.children.length; s++) {
+              seenLogEls.add(log.children[s]);
+            }
             var first = log.children[1];
             lastLogLine = first ? first.textContent.replace(/\s+/g, ' ').trim() : '';
             lastLogEl = first || null;
+            return;
           }
-          var newest = log.children[1];
-          if (newest) announceLog(newest.textContent, newest);
+          /* FIX-ALL16: announce EVERY unseen line, oldest first —
+             two lines prepended in one tick (glancing evasion +
+             enemy strike, hit + victory) used to lose all but
+             the newest. */
+          var fresh = [];
+          for (var i = 1; i < log.children.length; i++) {
+            var el = log.children[i];
+            if (seenLogEls.has(el)) break;
+            fresh.push(el);
+          }
+          fresh.reverse().forEach(function (el) {
+            seenLogEls.add(el);
+            announceLog(el.textContent, el);
+          });
+          if (seenLogEls.size > 64) {
+            var keep = new Set();
+            for (var k = 1; k < log.children.length; k++) keep.add(log.children[k]);
+            seenLogEls = keep;
+          }
         }
         /* FIX-ALL2: every lucide icon the game uses maps to its real
            action; an unknown icon is NEVER labelled "Close" (that was
@@ -2179,12 +2358,25 @@
           if (lockedToast) {
             lockedToast.textContent = msg;
             lockedToast.style.display = 'block';
+            /* FIX-ALL16: toast sits just above the dialogue stack
+               instead of under the header over the portrait's
+               head (and never over the choices themselves). */
+            var stack = document.querySelector('.wh-dialogue-main > div:last-child');
+            if (stack) {
+              var top = stack.getBoundingClientRect().top;
+              lockedToast.style.top = 'auto';
+              lockedToast.style.bottom =
+                Math.max(12, Math.round(window.innerHeight - top + 8)) + 'px';
+            }
             clearTimeout(lockedTimer);
             lockedTimer = setTimeout(function () { lockedToast.style.display = 'none'; }, 4200);
           }
+          /* Jump the SR queue: clear pending dialogue/log so the
+             reason is the next thing spoken, exactly once. */
+          srQueue = srQueue.filter(function (i) { return i.kind === 'locked'; });
+          srBusyUntil = Math.min(srBusyUntil, Date.now() + 250);
           lastAnnounced = '';
-          live.textContent = '';
-          setTimeout(function () { live.textContent = msg; }, 30);
+          srEnqueue(msg, 'locked');
         });
         /* FIX-ALL4: measured header height (Hide UI + mobile dialogue
            padding sit below it) and battle framing class (canvas cover
@@ -2226,6 +2418,11 @@
           if (scrollHint && scrollHint.style.display !== 'none') scrollHint.style.display = 'none';
           hintLabel = null;
           if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
+          /* FIX-ALL16: release the pill's reserved lane. */
+          document.documentElement.classList.remove('wh-hint-header');
+          document.querySelectorAll('.wh-hint-lane').forEach(function (el) {
+            el.classList.remove('wh-hint-lane');
+          });
         }
         function dismissHint(label) {
           if (label) hintDismissed[label] = true;
@@ -2286,6 +2483,21 @@
              header/choices hints step aside until it closes. */
           if (kind !== 'arena' && modalIsOpen()) { hideHint(); return; }
           if (hintDismissed[kind]) { hideHint(); return; }
+          /* FIX-ALL16: reserve the pill's lane in the thing it
+             describes so it never floats over a choice, venue
+             card or portrait head. */
+          document.documentElement.classList.toggle(
+            'wh-hint-header', kind === 'header');
+          var laneEl = kind === 'arena'
+            ? document.querySelector('.wh-arena-scroll')
+            : kind === 'choices'
+              ? document.querySelector(
+                  '.wh-dialogue-main > div:last-child > div:nth-child(2)')
+              : null;
+          document.querySelectorAll('.wh-hint-lane').forEach(function (el) {
+            if (el !== laneEl) el.classList.remove('wh-hint-lane');
+          });
+          if (laneEl) laneEl.classList.add('wh-hint-lane');
           if (hintLabel !== candidate) {
             hintLabel = candidate;
             hintKind = kind;
