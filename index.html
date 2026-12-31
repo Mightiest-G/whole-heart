@@ -1721,8 +1721,14 @@
           width: 40px !important; height: 40px !important;
         }
       }
+      /* ===== FIX-ALL18 2026-12-30 (seventeenth playtest) =====
+         Modal focus ring stays visible inside trapped dialogs;
+         locked chapters are focusable (aria-disabled, not disabled)
+         so their reason is reachable, matching locked endings. */
+      [role="dialog"] :focus-visible { outline: 3px solid #fda4af; outline-offset: 2px; }
+      button[data-wh-locked-chapter="1"] { cursor: not-allowed; }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall17-20261230"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall18-20261230"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -1988,7 +1994,7 @@
            dialogue, and items are spaced so the screen reader
            can actually start each one. */
         var srQueue = [], srTimer = null, srBusyUntil = 0;
-        var lastAnnounced = '', lastAnnouncedAt = 0;
+        var lastAnnounced = '', lastAnnouncedAt = 0, lastAnnouncedKind = '';
         var announceTimer = null;
         var announceSuppressUntil = 0;
         function srPump() {
@@ -1998,9 +2004,15 @@
             srTimer = null;
             var item = srQueue.shift();
             if (!item) return;
-            if (item.text === lastAnnounced &&
+            /* FIX-ALL18: dedupe is kind-aware — two identical log
+               lines are two real events (same damage twice) and
+               both must speak; only dialogue/locked repeats of
+               the same text inside 4s are duplicates. */
+            if (item.kind !== 'log' && item.text === lastAnnounced &&
+                item.kind === lastAnnouncedKind &&
                 Date.now() - lastAnnouncedAt < 4000) { srPump(); return; }
             lastAnnounced = item.text;
+            lastAnnouncedKind = item.kind;
             lastAnnouncedAt = Date.now();
             live.textContent = '';
             setTimeout(function () { live.textContent = item.text; }, 30);
@@ -2030,14 +2042,22 @@
           srPump();
         }
         function announce(text) {
-          if (Date.now() < announceSuppressUntil) return;
           text = (text || '').replace(/\s+/g, ' ').trim();
           if (!text) return;
           clearTimeout(announceTimer);
+          /* FIX-ALL18: a locked-ending tap suppresses dialogue for
+             5s so its reason speaks first — but a static dialogue
+             line chosen right after used to be dropped forever
+             (no further mutation re-announced it). Retry once the
+             suppression lifts, only if that line is still shown. */
+          var wait = Math.max(700, announceSuppressUntil - Date.now() + 60);
           announceTimer = setTimeout(function () {
-            if (Date.now() < announceSuppressUntil) return;
+            if (Date.now() < announceSuppressUntil) { announce(text); return; }
+            var d = document.querySelector('.wh-dialogue-text');
+            var shown = d ? d.textContent.replace(/\s+/g, ' ').trim() : '';
+            if (shown && text.indexOf(shown) === -1) return; /* stale */
             srEnqueue(text, 'dialogue');
-          }, 700);
+          }, wait);
         }
         var lastLogLine = '', lastLogEl = null;
         function announceLog(text, el) {
@@ -2136,6 +2156,17 @@
         function labelButtons(root) {
           var buttons = root.querySelectorAll ? root.querySelectorAll('button') : [];
           buttons.forEach(function (btn) {
+            /* FIX-ALL18: locked chapters were disabled + aria-disabled
+               — disabled removes them from the tab order, so a screen
+               reader user could never reach the unlock reason (locked
+               endings were already focusable). Make them focusable;
+               the bundle click handler still refuses selection, and
+               the shell click listener below explains why. */
+            if (btn.disabled && btn.getAttribute('aria-disabled') === 'true' &&
+                /locked/i.test(btn.getAttribute('aria-label') || '')) {
+              btn.disabled = false;
+              btn.dataset.whLockedChapter = '1';
+            }
             var text = (btn.textContent || '').replace(/\s+/g, ' ').trim();
             /* FIX-ALL11: ON/OFF toggle pills (TTS/Talkback/Autoplay/
                Music/SFX) — the title-derived aria-label hid the state
@@ -2292,6 +2323,111 @@
             p.style.display = modalOpen ? 'none' : '';
           });
         }
+        /* FIX-ALL18 modal behaviour (Bunnys pattern): bundle overlays
+           had no dialog role, no aria-modal, no focus move/trap and
+           no Escape — keyboard/SR focus wandered the page behind the
+           modal. Now the topmost overlay is a labelled modal dialog,
+           focus moves to its heading (or first control) on open,
+           Tab cycles inside it, Escape activates its Close button
+           when it has one, and focus returns to the opener on close.
+           Background inert is deliberately NOT used: the modal lives
+           inside #root with the stage, so inerting siblings would
+           need fragile tree surgery on every React render. */
+        var currentModal = null, modalOpener = null;
+        function topModal() {
+          var best = null, bestZ = -1;
+          var cands = document.querySelectorAll(
+            '#root div[class*="z-[100]"], #root div[style*="z-index:"], ' +
+            '#root div[class*="inset-0"]');
+          cands.forEach(function (el) {
+            var cls = typeof el.className === 'string' ? el.className : '';
+            if (cls.indexOf('pointer-events-none') !== -1) return;
+            if (cls.indexOf('touch-none') !== -1) return;
+            if (el.querySelector('header, canvas')) return;
+            if (!el.querySelector('button')) return;
+            var rect = el.getBoundingClientRect();
+            if (rect.width < window.innerWidth * 0.9 ||
+                rect.height < window.innerHeight * 0.6) return;
+            var z = parseInt(el.style.zIndex, 10);
+            if (isNaN(z)) z = cls.indexOf('z-[100]') !== -1 ? 100 : 50;
+            if (z >= bestZ) { bestZ = z; best = el; }
+          });
+          return best;
+        }
+        function modalFocusables(modal) {
+          return Array.prototype.filter.call(
+            modal.querySelectorAll('button, a[href], input, select, textarea, [tabindex]'),
+            function (el) {
+              return !el.disabled && el.tabIndex >= 0 &&
+                el.getClientRects().length > 0;
+            });
+        }
+        function syncModal() {
+          var modal = topModal();
+          if (modal === currentModal) return;
+          var old = currentModal;
+          currentModal = modal;
+          if (!modal) {
+            if (old && modalOpener && document.contains(modalOpener) &&
+                (!document.activeElement || document.activeElement === document.body ||
+                 old.contains(document.activeElement))) {
+              try { modalOpener.focus({ preventScroll: true }); } catch (e) {}
+            }
+            modalOpener = null;
+            return;
+          }
+          if (!old) {
+            var ae = document.activeElement;
+            modalOpener = ae && ae !== document.body && !modal.contains(ae) ? ae : null;
+          }
+          if (!modal.getAttribute('role')) modal.setAttribute('role', 'dialog');
+          modal.setAttribute('aria-modal', 'true');
+          var heading = modal.querySelector('h1, h2, h3');
+          var label = heading
+            ? heading.textContent.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+          if (label && !modal.getAttribute('aria-label')) {
+            modal.setAttribute('aria-label', label);
+          }
+          if (!modal.contains(document.activeElement)) {
+            var target = heading || modalFocusables(modal)[0];
+            if (target) {
+              if (heading && !heading.hasAttribute('tabindex')) {
+                heading.setAttribute('tabindex', '-1');
+              }
+              try { target.focus({ preventScroll: true }); } catch (e) {}
+            }
+          }
+        }
+        document.addEventListener('keydown', function (e) {
+          if (!currentModal || !document.contains(currentModal)) return;
+          if (e.key === 'Escape') {
+            var closeBtn = modalFocusables(currentModal).filter(function (el) {
+              return /^close$/i.test(el.getAttribute('aria-label') || '') ||
+                /^close$/i.test((el.textContent || '').trim());
+            })[0];
+            if (closeBtn) { e.preventDefault(); closeBtn.click(); }
+            return;
+          }
+          if (e.key !== 'Tab') return;
+          var items = modalFocusables(currentModal);
+          if (!items.length) { e.preventDefault(); return; }
+          var idx = items.indexOf(document.activeElement);
+          if (e.shiftKey && idx <= 0) {
+            e.preventDefault(); items[items.length - 1].focus();
+          } else if (!e.shiftKey && (idx === -1 || idx === items.length - 1)) {
+            e.preventDefault(); items[0].focus();
+          }
+        }, true);
+        /* Locked chapter tap explains itself via the locked toast. */
+        document.addEventListener('click', function (e) {
+          var btn = e.target && e.target.closest
+            ? e.target.closest('button[data-wh-locked-chapter="1"]') : null;
+          if (!btn) return;
+          var label = btn.getAttribute('aria-label') || 'Chapter locked.';
+          window.dispatchEvent(new CustomEvent('wh-locked-choice', {
+            detail: label.replace(/^Chapter \d+ locked\.\s*/i, '')
+          }));
+        });
         /* Ending cutscene portraits: boost the base portrait set when
            the cutscene opens so beats never render portrait-less. */
         var endingBoosted = false;
@@ -2317,6 +2453,12 @@
         function syncBanner() {
           var banner = document.querySelector('.wh-banner');
           if (!banner) return;
+          /* FIX-ALL18: banner is a visual duplicate of the match log
+             (Bunnys toast pattern: aria-hidden copy, SR hears the
+             queued log line once, not banner text out of order). */
+          if (banner.getAttribute('aria-hidden') !== 'true') {
+            banner.setAttribute('aria-hidden', 'true');
+          }
           var hpRow = document.querySelector('.wh-battle > div:first-child');
           var rect = hpRow ? hpRow.getBoundingClientRect() : null;
           /* FIX-ALL11: a banner with no HP row (or a zero-height one)
@@ -2346,7 +2488,7 @@
             var statBottom = rect && rect.height ? rect.bottom : 0;
             var gap = logRect.top - statBottom - 16;
             var inner = banner.firstElementChild;
-            banner.classList.toggle('wh-banner-slim', gap > 0 && gap < 56);
+            banner.classList.toggle('wh-banner-slim', gap < 56);
             if (inner && gap > 0) {
               inner.style.setProperty('max-height',
                 Math.max(28, Math.min(gap, 72)) + 'px', 'important');
@@ -2364,8 +2506,15 @@
           } else {
             /* FIX-ALL15: no log (dialogue) — a stale ceiling from
                the last battle pushed the banner over dialogue
-               ghost text. Clear it; dialogue banners anchor low. */
+               ghost text. Clear it; dialogue banners anchor low.
+               FIX-ALL18: also clear the slim class + inner height
+               cap, which truncated a dialogue banner reusing the
+               battle banner's capped card. */
             delete banner.dataset.whLogTop;
+            banner.classList.remove('wh-banner-slim');
+            if (banner.firstElementChild) {
+              banner.firstElementChild.style.removeProperty('max-height');
+            }
           }
           /* FIX-ALL11: never anchor off the bottom/top edge on short
              or 320px screens. */
@@ -2424,7 +2573,7 @@
              reason is the next thing spoken, exactly once. */
           srQueue = srQueue.filter(function (i) { return i.kind === 'locked'; });
           srBusyUntil = Math.min(srBusyUntil, Date.now() + 250);
-          lastAnnounced = '';
+          lastAnnounced = ''; lastAnnouncedKind = '';
           srEnqueue(msg, 'locked');
         });
         /* FIX-ALL4: measured header height (Hide UI + mobile dialogue
@@ -2623,6 +2772,7 @@
             syncQueued = false;
             labelButtons(document);
             syncUiToggle();
+            syncModal();
             boostEndingPortraits();
             syncShellLayout();
             syncBanner();
@@ -2659,6 +2809,7 @@
         observer.observe(document.body, { childList: true, subtree: true, characterData: true });
         labelButtons(document);
         syncUiToggle();
+        syncModal();
         syncBanner();
         syncShellLayout();
       })();
