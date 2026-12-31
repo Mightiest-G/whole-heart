@@ -1728,7 +1728,7 @@
       [role="dialog"] :focus-visible { outline: 3px solid #fda4af; outline-offset: 2px; }
       button[data-wh-locked-chapter="1"] { cursor: not-allowed; }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall18-20261230"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall19-20261230"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -1993,7 +1993,7 @@
            locked reasons jump the queue and clear pending
            dialogue, and items are spaced so the screen reader
            can actually start each one. */
-        var srQueue = [], srTimer = null, srBusyUntil = 0;
+        var srQueue = [], srTimer = null, srBusyUntil = 0, srGen = 0;
         var lastAnnounced = '', lastAnnouncedAt = 0, lastAnnouncedKind = '';
         var announceTimer = null;
         var announceSuppressUntil = 0;
@@ -2006,16 +2006,26 @@
             if (!item) return;
             /* FIX-ALL18: dedupe is kind-aware — two identical log
                lines are two real events (same damage twice) and
-               both must speak; only dialogue/locked repeats of
-               the same text inside 4s are duplicates. */
-            if (item.kind !== 'log' && item.text === lastAnnounced &&
+               both must speak. FIX-ALL19: dialogue repeats are
+               deduped in announce() by change-tracking instead of
+               this 4s window, which also swallowed a legitimately
+               repeated line (same speaker, same words, next beat).
+               Only locked repeats inside 4s are duplicates here. */
+            if (item.kind === 'locked' && item.text === lastAnnounced &&
                 item.kind === lastAnnouncedKind &&
                 Date.now() - lastAnnouncedAt < 4000) { srPump(); return; }
             lastAnnounced = item.text;
             lastAnnouncedKind = item.kind;
             lastAnnouncedAt = Date.now();
             live.textContent = '';
-            setTimeout(function () { live.textContent = item.text; }, 30);
+            /* FIX-ALL19: generation-guard the delayed write — a
+               locked reason jumping the queue inside this 30ms
+               used to be overwritten by the stale dialogue write
+               landing after it. */
+            var gen = ++srGen;
+            setTimeout(function () {
+              if (gen === srGen) live.textContent = item.text;
+            }, 30);
             srBusyUntil = Date.now() + (item.kind === 'dialogue' ? 1100 : 850);
             srPump();
           }, wait);
@@ -2027,7 +2037,10 @@
             srQueue = srQueue.filter(function (i) { return i.kind !== 'dialogue'; });
           }
           var tail = srQueue[srQueue.length - 1];
-          if (tail && tail.text === text) return;
+          /* FIX-ALL19: tail dedupe is kind-aware too — a log line
+             identical to a pending dialogue/locked line is a
+             separate event and must not be dropped. */
+          if (tail && tail.text === text && tail.kind === kind) return;
           if (srQueue.length > 12) {
             /* FIX-ALL17: a 9-line battle burst used to drop log
                lines at the old cap of 6 (hit #2 never spoken).
@@ -2041,21 +2054,45 @@
           srQueue.push({ text: text, kind: kind });
           srPump();
         }
+        /* FIX-ALL19: change-tracked dialogue announce. queueSync
+           re-calls announce() with the same static line on EVERY
+           mutation; resetting the 700ms settle timer each time
+           starved the line whenever unrelated mutations kept
+           arriving inside 700ms (banner/log/HUD churn), so it
+           sometimes never spoke. Same pending/last-spoken text is
+           now a no-op that leaves the timer alone, while a line
+           that changed away and back speaks again. */
+        var pendingDialogue = '', lastDialogue = '';
         function announce(text) {
           text = (text || '').replace(/\s+/g, ' ').trim();
           if (!text) return;
+          if (text === pendingDialogue || text === lastDialogue) return;
+          pendingDialogue = text;
           clearTimeout(announceTimer);
           /* FIX-ALL18: a locked-ending tap suppresses dialogue for
              5s so its reason speaks first — but a static dialogue
              line chosen right after used to be dropped forever
              (no further mutation re-announced it). Retry once the
-             suppression lifts, only if that line is still shown. */
+             suppression lifts, only if that line is still shown.
+             FIX-ALL19: the retry bypasses the pending guard above
+             (pendingDialogue is cleared first, then re-armed). */
           var wait = Math.max(700, announceSuppressUntil - Date.now() + 60);
           announceTimer = setTimeout(function () {
-            if (Date.now() < announceSuppressUntil) { announce(text); return; }
+            if (Date.now() < announceSuppressUntil) {
+              pendingDialogue = ''; announce(text); return;
+            }
+            pendingDialogue = '';
             var d = document.querySelector('.wh-dialogue-text');
             var shown = d ? d.textContent.replace(/\s+/g, ' ').trim() : '';
-            if (shown && text.indexOf(shown) === -1) return; /* stale */
+            /* FIX-ALL19: exact stale check. The old substring test
+               let a pending line speak after the dialogue element
+               emptied or unmounted (shown === '' passed), and let
+               a longer stale line speak over a shorter new line it
+               happened to contain. The shown text must be the line
+               itself or the line after its "Speaker: " prefix. */
+            if (!shown || (text !== shown &&
+                text.slice(text.length - shown.length - 2) !== ': ' + shown)) return;
+            lastDialogue = text;
             srEnqueue(text, 'dialogue');
           }, wait);
         }
@@ -2255,7 +2292,10 @@
            Focus now scrolls its button into view inside its row. */
         document.addEventListener('focusin', function (e) {
           var t = e.target;
-          if (!t || t.tagName !== 'BUTTON') return;
+          /* FIX-ALL19: clickable role=button cards in the header /
+             choices well had the same invisible-focus problem. */
+          if (!t || (t.tagName !== 'BUTTON' &&
+              !(t.getAttribute && t.getAttribute('role') === 'button'))) return;
           if (t.closest && (t.closest('#root header') ||
               t.closest('.wh-dialogue-main > div:last-child > div:nth-child(2)'))) {
             try { t.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (err) {}
@@ -2364,14 +2404,54 @@
         }
         function syncModal() {
           var modal = topModal();
-          if (modal === currentModal) return;
+          if (modal === currentModal) {
+            if (modal) {
+              /* FIX-ALL19: React can reuse the same overlay element
+                 for different modal content (Shop -> Codex). The
+                 aria-label kept the old heading, and if the focused
+                 control was removed in the swap focus fell to body
+                 inside an aria-modal dialog. Refresh the label and
+                 pull body-focus back to the heading/first control. */
+              var h = modal.querySelector('h1, h2, h3');
+              var lab = h ? h.textContent.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+              if (lab && modal.getAttribute('aria-label') !== lab) {
+                modal.setAttribute('aria-label', lab);
+              }
+              var ae = document.activeElement;
+              if (!ae || ae === document.body) {
+                var tgt = h || modalFocusables(modal)[0];
+                if (tgt) {
+                  if (h && !h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1');
+                  try { tgt.focus({ preventScroll: true }); } catch (e) {}
+                }
+              }
+            }
+            return;
+          }
           var old = currentModal;
           currentModal = modal;
           if (!modal) {
-            if (old && modalOpener && document.contains(modalOpener) &&
-                (!document.activeElement || document.activeElement === document.body ||
-                 old.contains(document.activeElement))) {
-              try { modalOpener.focus({ preventScroll: true }); } catch (e) {}
+            if (old && (!document.activeElement ||
+                document.activeElement === document.body ||
+                old.contains(document.activeElement))) {
+              /* FIX-ALL19: the opener may be gone, disabled or
+                 hidden by the time the modal closes (scene changed
+                 under it) — focus() then silently left focus on
+                 body. Fall back to the first visible header/dialogue
+                 control so SR/keyboard place is never just lost. */
+              var back = null;
+              if (modalOpener && document.contains(modalOpener) &&
+                  !modalOpener.disabled &&
+                  modalOpener.getClientRects().length > 0) back = modalOpener;
+              if (!back && modalOpener) {
+                var cands = document.querySelectorAll(
+                  '#root header button, .wh-dialogue-main button, #root button');
+                for (var ci = 0; ci < cands.length; ci++) {
+                  if (!cands[ci].disabled &&
+                      cands[ci].getClientRects().length > 0) { back = cands[ci]; break; }
+                }
+              }
+              if (back) { try { back.focus({ preventScroll: true }); } catch (e) {} }
             }
             modalOpener = null;
             return;
@@ -2401,11 +2481,29 @@
         document.addEventListener('keydown', function (e) {
           if (!currentModal || !document.contains(currentModal)) return;
           if (e.key === 'Escape') {
+            /* FIX-ALL19: held-Escape repeat re-clicked Close on the
+               detached button (toggle handlers could reopen), and
+               Ctrl/Cmd/Alt+Escape closed the modal too. */
+            if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+            /* FIX-ALL19: the bundle's close buttons read "Close
+               Shop (Esc / S)", "Close Codex (Esc / M)", "Back",
+               "Cancel" — exact-"Close" matching missed them all.
+               Worse, when it did match, the event kept bubbling to
+               the bundle's window keydown handler, whose Escape
+               fallthrough OPENS the menu (je(true)) over the scene
+               the modal just closed onto. Match the real labels
+               and stop the event here. */
             var closeBtn = modalFocusables(currentModal).filter(function (el) {
-              return /^close$/i.test(el.getAttribute('aria-label') || '') ||
-                /^close$/i.test((el.textContent || '').trim());
+              var lab = (el.getAttribute('aria-label') || '').trim();
+              var txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+              var name = lab || txt;
+              if (/^close (distance|your)\b/i.test(name)) return false;
+              return /^(close|back|cancel)\b/i.test(name);
             })[0];
-            if (closeBtn) { e.preventDefault(); closeBtn.click(); }
+            if (closeBtn) {
+              e.preventDefault(); e.stopPropagation();
+              closeBtn.click();
+            }
             return;
           }
           if (e.key !== 'Tab') return;
@@ -2574,6 +2672,13 @@
           srQueue = srQueue.filter(function (i) { return i.kind === 'locked'; });
           srBusyUntil = Math.min(srBusyUntil, Date.now() + 250);
           lastAnnounced = ''; lastAnnouncedKind = '';
+          /* FIX-ALL19: actually jump — invalidate any in-flight
+             delayed live-region write, and clear the already-armed
+             pump timer (it was scheduled against the old busy
+             window, so shortening srBusyUntil alone left the
+             reason waiting ~1s behind the dialogue it jumped). */
+          srGen++;
+          if (srTimer) { clearTimeout(srTimer); srTimer = null; }
           srEnqueue(msg, 'locked');
         });
         /* FIX-ALL4: measured header height (Hide UI + mobile dialogue
