@@ -1,4 +1,4 @@
-/* Whole Heart service worker — FIX-ALL25 (v21).
+/* Whole Heart service worker — FIX-ALL26 (v22).
    Shell: precached, protected from pruning; uncached offline images
    get an SVG placeholder; offline JS/CSS always resolves a real 504
    (never respondWith(undefined)) for the boot watchdog.
@@ -18,7 +18,7 @@
    waitUntil; a quota error prunes half the cache and retries once.
    HTML/JS/CSS stay network-first so a new deploy is never stuck
    behind a stale shell; video/cross-origin never cache. */
-const C = 'whole-heart-v21'; // FIX-ALL25: drop v20 so the old shell cannot linger
+const C = 'whole-heart-v22'; // FIX-ALL26: drop v21 so the old shell cannot linger
 const AUDIO_CACHE = 'whole-heart-audio-v2'; // FIX-ALL24: flush v1 (never versioned; poisoned entries survived every deploy)
 const MAX_RUNTIME = 80;
 const MAX_RUNTIME_BYTES = 40 * 1024 * 1024;
@@ -124,6 +124,35 @@ function cachePut(req, response, isImage, cacheName = C, maxFileBytes = MAX_IMAG
   return job;
 }
 
+/* FIX-ALL26 revalidate: FIX-ALL25 audio revalidation was ETag-only
+   (a Last-Modified-only host never revalidated), fired on EVERY
+   fetch incl. every Range seek chunk (conditional-fetch storm),
+   keyed puts by the query-string URL while matches ignoreSearch
+   (duplicate entries), and images never revalidated at all (a
+   replaced strip at the same URL was stale forever). One helper:
+   conditional (ETag, else Last-Modified), throttled per URL for
+   10 min per SW lifetime, normalized key, 200 replaces / 304 and
+   offline keep the cached copy. */
+const revalidatedAt = new Map();
+function revalidate(e, hit, reqUrl, cacheName, maxFileBytes) {
+  const etag = hit.headers.get('etag');
+  const modified = hit.headers.get('last-modified');
+  if (!etag && !modified) return;
+  const key = reqUrl.split('?')[0];
+  const now = Date.now();
+  if (now - (revalidatedAt.get(key) || 0) < 10 * 60 * 1000) return;
+  revalidatedAt.set(key, now);
+  const headers = etag ? { 'If-None-Match': etag } : { 'If-Modified-Since': modified };
+  e.waitUntil((async () => {
+    try {
+      const r = await fetch(key, { headers, cache: 'no-cache' });
+      if (r.status === 200 && (r.type === 'basic' || r.type === 'default')) {
+        await cachePut(new Request(key), r.clone(), true, cacheName, maxFileBytes);
+      }
+    } catch (err) { /* offline: cached copy stands */ }
+  })());
+}
+
 self.addEventListener('install', e => {
   /* FIX-ALL22: addAll is atomic — one missing icon/manifest/css
      killed the whole SW install and the old shell stayed forever.
@@ -172,22 +201,7 @@ self.addEventListener('fetch', e => {
         await cache.delete(req, { ignoreSearch: true }).catch(() => {});
         hit = null;
       }
-      if (hit) {
-        /* FIX-ALL25: cache-first audio never revalidated, so a
-           replaced track at the same URL was stale forever.
-           Conditional revalidate in the background (ETag); a
-           200 replaces the entry, 304/offline keeps it. No
-           full re-download when unchanged. */
-        const etag = hit.headers.get('etag');
-        if (etag) e.waitUntil((async () => {
-          try {
-            const r = await fetch(req.url, { headers: { 'If-None-Match': etag } });
-            if (r.status === 200 && (r.type === 'basic' || r.type === 'default')) {
-              await cachePut(new Request(req.url), r.clone(), true, AUDIO_CACHE, MAX_AUDIO_FILE_BYTES);
-            }
-          } catch (err) { /* offline: cached copy stands */ }
-        })());
-      }
+      if (hit) revalidate(e, hit, req.url, AUDIO_CACHE, MAX_AUDIO_FILE_BYTES);
       const range = req.headers.get('range');
       if (hit && range) {
         const blob = await hit.blob();
@@ -218,7 +232,7 @@ self.addEventListener('fetch', e => {
            as-is (never stored, below) — slicing it again as if
            full would double-offset the audio. */
         if (r.status === 200 && (r.type === 'basic' || r.type === 'default')) {
-          e.waitUntil(cachePut(new Request(req.url), r.clone(), true, AUDIO_CACHE, MAX_AUDIO_FILE_BYTES));
+          e.waitUntil(cachePut(new Request(req.url.split('?')[0]), r.clone(), true, AUDIO_CACHE, MAX_AUDIO_FILE_BYTES)); // FIX-ALL26: normalized key, matches ignoreSearch
         }
         /* FIX-ALL23: a 200 full reply to a Range request (server
            ignored Range) is sliced to a real 206 so seeking works
@@ -319,7 +333,7 @@ self.addEventListener('fetch', e => {
     if (hit && (hit.status !== 200 || !typeFits(req.url, hit))) {
       await caches.delete(req).catch(() => {}); hit = null;
     }
-    if (hit) return hit;
+    if (hit) { revalidate(e, hit, req.url, C, MAX_IMAGE_BYTES); return hit; } // FIX-ALL26: images revalidate too
     try {
       const r = await fetch(req);
       /* FIX-ALL23: redirected image responses are not stored

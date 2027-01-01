@@ -1728,7 +1728,7 @@
       [role="dialog"] :focus-visible { outline: 3px solid #fda4af; outline-offset: 2px; }
       button[data-wh-locked-chapter="1"] { cursor: not-allowed; }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall25-20270101"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall26-20270101"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -3295,30 +3295,83 @@
       })();
     </script>
     <script>
-      /* FIX-ALL25 resume/SW/audio: the bundle's WebAudio BGM
-         suspends/resumes on visibility, but its HTML5 fallback
-         <audio> (used when WebAudio load fails, e.g. offline
-         first play) had NO hide/resume handling — it kept
-         playing hidden or stayed paused forever on return, and
-         nothing retried it when connectivity came back. Speech
-         paused by the OS on hide likewise never resumed.
-         This shim only resumes what IT paused (or what was
-         playing when the network dropped); a user/game pause
-         is never overridden. Music under a modal is untouched:
-         modal open/close is not a hide. */
+      /* FIX-ALL26 audio ended/detached (was FIX-ALL25): the
+         bundle's BGM <audio> els are DETACHED new Audio() objects
+         (loop=true, never appended), so the old shim never saw
+         them: querySelectorAll missed them, their play/pause
+         events never reach document, and show()/online deleted
+         them for failing document.contains. BGM kept playing
+         hidden. Also nothing listened for 'ended', so a finished
+         one-shot stayed "intended" and the online handler
+         replayed it unprompted on reconnect; show() cleared its
+         resume set even when play() rejected, losing the resume;
+         and a track the game stopped while hidden (pause() on an
+         already-paused el fires no event) resumed on return.
+         This shim registers every new Audio() (it runs before the
+         game bundle), tracks DOM audio too, only resumes what IT
+         paused, suppresses hidden play() (loop queues for return,
+         one-shot drops), and drops ended els from every set. A
+         user/game pause is never overridden. */
       (function () {
-        var pausedByUs = new Set(), intended = new Set();
-        var speechPausedByUs = false;
-        document.addEventListener('play', function (e) {
-          if (e.target && e.target.tagName === 'AUDIO') intended.add(e.target);
-        }, true);
-        document.addEventListener('pause', function (e) {
-          if (e.target && e.target.tagName === 'AUDIO' &&
-              !pausedByUs.has(e.target)) intended.delete(e.target);
-        }, true);
+        var pausedByUs = new Set(), intended = new Set(), tracked = new Set();
+        var speechPausedByUs = false, ourPause = false;
+        function register(a) {
+          if (!a || a.tagName !== 'AUDIO' || tracked.has(a)) return a;
+          tracked.add(a);
+          a.addEventListener('play', function () { intended.add(a); });
+          a.addEventListener('pause', function () {
+            if (!pausedByUs.has(a)) intended.delete(a);
+          });
+          /* FIX-ALL26: ended is terminal — never resume/replay it. */
+          a.addEventListener('ended', function () {
+            intended.delete(a); pausedByUs.delete(a);
+          });
+          return a;
+        }
+        var OrigAudio = window.Audio;
+        if (OrigAudio) {
+          var WrappedAudio = function (src) {
+            return register(src === undefined ? new OrigAudio() : new OrigAudio(src));
+          };
+          WrappedAudio.prototype = OrigAudio.prototype;
+          window.Audio = WrappedAudio;
+        }
+        /* Game pause()/play() intent, incl. while hidden where no
+           pause event fires on an already-paused el. */
+        try {
+          var proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
+          if (proto && !proto.__wh26) {
+            proto.__wh26 = true;
+            var origPlay = proto.play, origPause = proto.pause;
+            proto.pause = function () {
+              if (!ourPause && this.tagName === 'AUDIO') {
+                intended.delete(this); pausedByUs.delete(this);
+              }
+              return origPause.apply(this, arguments);
+            };
+            proto.play = function () {
+              if (this.tagName === 'AUDIO' && document.hidden) {
+                register(this);
+                if (this.loop) { intended.add(this); pausedByUs.add(this); }
+                else intended.delete(this); /* one-shot: drop, not queue */
+                return Promise.resolve();
+              }
+              return origPlay.apply(this, arguments);
+            };
+          }
+        } catch (e) {}
+        document.addEventListener('play', function (e) { register(e.target); }, true);
+        function allAudio() {
+          document.querySelectorAll('audio').forEach(register);
+          return tracked;
+        }
         function hide() {
-          document.querySelectorAll('audio').forEach(function (a) {
-            if (!a.paused && !a.ended) { pausedByUs.add(a); a.pause(); }
+          allAudio().forEach(function (a) {
+            if (!a.paused && !a.ended) {
+              pausedByUs.add(a);
+              ourPause = true;
+              try { a.pause(); } finally { ourPause = false; }
+            }
           });
           try {
             var ss = window.speechSynthesis;
@@ -3327,13 +3380,23 @@
             }
           } catch (e) {}
         }
+        function tryResume(a) {
+          if (a.ended || !intended.has(a)) { pausedByUs.delete(a); return; }
+          if (!a.paused) { pausedByUs.delete(a); return; }
+          var pr;
+          try { pr = a.play(); } catch (e) { return; }
+          if (pr && pr.then) {
+            /* FIX-ALL26: keep the resume armed if play() rejects
+               (autoplay policy after bfcache); next show/online
+               retries instead of the resume being lost. */
+            pr.then(function () { pausedByUs.delete(a); },
+                    function () { if (intended.has(a) && !a.ended) pausedByUs.add(a); });
+          } else pausedByUs.delete(a);
+        }
         function show() {
-          pausedByUs.forEach(function (a) {
-            if (document.contains(a) && intended.has(a)) {
-              var pr = a.play(); if (pr) pr.catch(function () {});
-            }
-          });
-          pausedByUs.clear();
+          /* Snapshot: tryResume may delete from the set. Detached
+             BGM els are in tracked — no document.contains gate. */
+          Array.from(pausedByUs).forEach(tryResume);
           if (speechPausedByUs) {
             speechPausedByUs = false;
             try { window.speechSynthesis.resume(); } catch (e) {}
@@ -3346,19 +3409,18 @@
         window.addEventListener('pageshow', function (e) {
           if (e.persisted) show(); /* bfcache restore */
         });
-        /* Offline -> online: an <audio> that errored/stalled
-           while offline (SW 504) never retries on its own.
-           Reload + replay only elements that were intended
-           to be playing; never start audio unprompted. */
+        /* Offline -> online: an <audio> that errored/stalled while
+           offline (SW 504) never retries on its own. Reload +
+           replay only intended, un-ended els; never start audio
+           unprompted, never replay a finished one-shot. */
         window.addEventListener('online', function () {
-          intended.forEach(function (a) {
-            if (!document.contains(a)) { intended.delete(a); return; }
+          allAudio().forEach(function (a) {
+            if (!intended.has(a) || a.ended) return;
             if (a.error || a.networkState === 3 /* NO_SOURCE */) {
               try { a.load(); } catch (e) {}
             }
-            if (a.paused && !document.hidden) {
-              var pr = a.play(); if (pr) pr.catch(function () {});
-            }
+            if (document.hidden) { if (a.loop) pausedByUs.add(a); return; }
+            if (a.paused) tryResume(a);
           });
           if (window.__whSwUpdate) window.__whSwUpdate();
         });
@@ -3366,12 +3428,16 @@
     </script>
     <script src="assets/game-ui3.js" onerror="window.__whBootFailed && window.__whBootFailed()"></script>
   <script>if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}) /* FIX-ALL24: sw.js itself never HTTP-cached */.then(function(reg){
-/* FIX-ALL25: a long-lived tab/PWA never re-checked for a new SW
+/* FIX-ALL26: failed update check no longer throttles the retry
+   (lastCheck was stamped before reg.update() settled, so an
+   offline visible-check blocked the online check for 60s);
+   bfcache restore checks too. FIX-ALL25: long-lived tab/PWA
+   never re-checked for a new SW
    (register once at boot), so deploys landed only on full reload.
    Check on return-to-visible and on reconnect, throttled; the new
    SW skipWaiting/claims but the page is NOT force-reloaded
    mid-scene — the next navigation gets the new shell. */
-var lastCheck=0;window.__whSwUpdate=function(){var now=Date.now();if(now-lastCheck<60000)return;lastCheck=now;reg.update().catch(function(){});};
-document.addEventListener('visibilitychange',function(){if(!document.hidden)window.__whSwUpdate();});
+var lastCheck=0;window.__whSwUpdate=function(){var now=Date.now();if(now-lastCheck<60000)return;lastCheck=now;reg.update().catch(function(){lastCheck=0;});};
+document.addEventListener('visibilitychange',function(){if(!document.hidden)window.__whSwUpdate();});window.addEventListener('pageshow',function(e){if(e.persisted)window.__whSwUpdate();});
 }).catch(()=>{})}</script></body>
 </html>
