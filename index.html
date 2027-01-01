@@ -1728,7 +1728,7 @@
       [role="dialog"] :focus-visible { outline: 3px solid #fda4af; outline-offset: 2px; }
       button[data-wh-locked-chapter="1"] { cursor: not-allowed; }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall23-20261231"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall24-20261231"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -2084,7 +2084,13 @@
                 if (item.kind === 'dialogue') {
                   if (lastDialogue === item.text) lastDialogue = '';
                 } else {
+                  /* FIX-ALL24: requeued log had no pump armed
+                     (srPump already ran on an empty queue), so it
+                     stranded forever until an unrelated enqueue.
+                     Re-pump: it hold-loops under the modal and
+                     the >20s stale rule still drops it. */
                   srQueue.unshift(item);
+                  srPump();
                 }
                 return;
               }
@@ -2119,7 +2125,12 @@
           /* FIX-ALL19: tail dedupe is kind-aware too — a log line
              identical to a pending dialogue/locked line is a
              separate event and must not be dropped. */
-          if (tail && tail.text === text && tail.kind === kind) return;
+          /* FIX-ALL24: tail dedupe killed the second of two identical
+             consecutive log lines (same damage twice in one tick)
+             while it sat pending — the exact case FIX-ALL18 said
+             must both speak. Log is never tail-deduped. */
+          if (tail && tail.text === text && tail.kind === kind &&
+              kind !== 'log') return;
           if (srQueue.length > 12) {
             /* FIX-ALL17: a 9-line battle burst used to drop log
                lines at the old cap of 6 (hit #2 never spoken).
@@ -2220,10 +2231,14 @@
             if (seenLogEls.size) seenLogEls.clear();
             return;
           }
+          /* FIX-ALL24: Hide-UI display:none's the battle panels
+             but the log stayed tabindex=0 — keyboard focus landed
+             on an invisible log. Tabbable only while visible. */
+          log.setAttribute('tabindex',
+            document.documentElement.classList.contains('wh-ui-hidden') ? '-1' : '0');
           if (!log.dataset.whLogAria) {
             log.dataset.whLogAria = '1';
             log.setAttribute('aria-label', 'Match log, newest first');
-            log.setAttribute('tabindex', '0');
             /* Seed every existing line so entering a battle does
                not announce stale text; only new lines speak. */
             for (var s = 1; s < log.children.length; s++) {
@@ -2232,6 +2247,11 @@
             var first = log.children[1];
             lastLogLine = first ? first.textContent.replace(/\s+/g, ' ').trim() : '';
             lastLogEl = first || null;
+            /* FIX-ALL24: seeding every line stranded a first
+               exchange that landed in the same frame the log
+               mounted (visible, never announced). Announce only
+               the newest line; older seeded lines stay silent. */
+            if (first) srEnqueue(first.textContent, 'log');
             return;
           }
           /* FIX-ALL16: announce EVERY unseen line, oldest first —
@@ -2887,9 +2907,19 @@
             return;
           }
           lastLockedMsg = msg; lastLockedAt = Date.now();
-          /* Jump the SR queue: clear pending dialogue/log so the
-             reason is the next thing spoken, exactly once. */
-          srQueue = srQueue.filter(function (i) { return i.kind === 'locked'; });
+          /* Jump the SR queue so the reason is the next thing
+             spoken, exactly once. FIX-ALL24: pending LOG lines
+             were silently discarded here (visible in the match
+             log, never announced — stranded). Dialogue still
+             clears (forgotten, re-announced after); log lines
+             keep their order behind the locked reason. */
+          srQueue = srQueue.filter(function (i) {
+            if (i.kind === 'dialogue') {
+              if (lastDialogue === i.text) lastDialogue = '';
+              return false;
+            }
+            return true;
+          });
           srBusyUntil = Math.min(srBusyUntil, Date.now() + 250);
           lastAnnounced = ''; lastAnnouncedKind = '';
           /* FIX-ALL19: actually jump — invalidate any in-flight
@@ -2900,6 +2930,10 @@
           srGen++;
           if (srTimer) { clearTimeout(srTimer); srTimer = null; }
           srEnqueue(msg, 'locked');
+          /* FIX-ALL24: move the locked reason ahead of the log
+             lines preserved above (srEnqueue appends). */
+          var lqi = srQueue.findIndex(function (i) { return i.kind === 'locked'; });
+          if (lqi > 0) srQueue.unshift(srQueue.splice(lqi, 1)[0]);
         });
         /* FIX-ALL4: measured header height (Hide UI + mobile dialogue
            padding sit below it) and battle framing class (canvas cover
@@ -3140,6 +3174,16 @@
           queueSync();
         });
         observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        /* FIX-ALL24: Hide-UI toggles a class on <html> only — no
+           body mutation, so queueSync never re-ran to fix the log
+           tabindex / layout. Watch the class and re-sync. */
+        var lastUiHidden = document.documentElement.classList.contains('wh-ui-hidden');
+        new MutationObserver(function () {
+          var h = document.documentElement.classList.contains('wh-ui-hidden');
+          if (h === lastUiHidden) return; /* queueSync's own class writes */
+          lastUiHidden = h; queueSync();
+        }).observe(document.documentElement,
+          { attributes: true, attributeFilter: ['class'] });
         labelButtons(document);
         syncUiToggle();
         syncModal();
@@ -3212,9 +3256,14 @@
           var st = state(el);
           var text = el.textContent || '';
           if (text === st.lastText) return;
+          /* FIX-ALL24: a capped log prunes its oldest line as a
+             new one prepends, so total text can SHRINK and the
+             grew check stranded the newest line above the fold
+             even while pinned. Battle log: any text change while
+             pinned follows to the top; dialogue keeps grew. */
           var grew = text.length >= st.lastText.length;
           st.lastText = text;
-          if (!st.pinned || !grew) return;
+          if (!st.pinned || (!grew && !isBattleLog(el))) return;
           el.scrollTop = isBattleLog(el) ? 0 : el.scrollHeight;
         }
         var followQueued = false;
@@ -3246,5 +3295,5 @@
       })();
     </script>
     <script src="assets/game-ui3.js" onerror="window.__whBootFailed && window.__whBootFailed()"></script>
-  <script>if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})</script></body>
+  <script>if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}) /* FIX-ALL24: sw.js itself never HTTP-cached, deploys seen on next visit */.catch(()=>{})</script></body>
 </html>

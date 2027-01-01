@@ -1,4 +1,4 @@
-/* Whole Heart service worker — FIX-ALL23 (v19).
+/* Whole Heart service worker — FIX-ALL24 (v20).
    Shell: precached, protected from pruning; uncached offline images
    get an SVG placeholder; offline JS/CSS always resolves a real 504
    (never respondWith(undefined)) for the boot watchdog.
@@ -18,8 +18,8 @@
    waitUntil; a quota error prunes half the cache and retries once.
    HTML/JS/CSS stay network-first so a new deploy is never stuck
    behind a stale shell; video/cross-origin never cache. */
-const C = 'whole-heart-v19'; // FIX-ALL23: drop v18 so the old shell cannot linger
-const AUDIO_CACHE = 'whole-heart-audio-v1';
+const C = 'whole-heart-v20'; // FIX-ALL24: drop v19 so the old shell cannot linger
+const AUDIO_CACHE = 'whole-heart-audio-v2'; // FIX-ALL24: flush v1 (never versioned; poisoned entries survived every deploy)
 const MAX_RUNTIME = 80;
 const MAX_RUNTIME_BYTES = 40 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 4.5 * 1024 * 1024;
@@ -69,7 +69,26 @@ async function prune(cache, checkBytes, maxCount = MAX_RUNTIME, maxBytes = MAX_R
 /* Serialized cache writes: one chain, so concurrent image preloads
    prune against the real cache state instead of racing each other. */
 let writeChain = Promise.resolve();
+/* FIX-ALL24: an SPA-fallback / captive-portal 200 HTML page served
+   for a .js/.css/image/audio URL was cached under that URL and
+   served offline forever (cache poisoning / shell skew). Only
+   store a response whose Content-Type fits the URL kind; a
+   missing type is allowed (some static hosts omit it). */
+function typeFits(url, response) {
+  const ct = (response.headers.get('content-type') || '').toLowerCase();
+  if (!ct) return true;
+  const path = new URL(url, self.location.href).pathname;
+  if (/\.js$/i.test(path)) return /javascript|ecmascript/.test(ct);
+  if (/\.css$/i.test(path)) return ct.includes('text/css');
+  if (/\.(?:webp|png|jpg|jpeg|gif|svg)$/i.test(path)) return ct.startsWith('image/');
+  if (/\.(?:mp3|ogg|wav)$/i.test(path)) return ct.startsWith('audio/') || ct.includes('application/ogg');
+  if (/\.webmanifest$/i.test(path)) return /json|manifest/.test(ct);
+  if (/\.html$/i.test(path) || path.endsWith('/')) return ct.includes('text/html');
+  return true;
+}
 function cachePut(req, response, isImage, cacheName = C, maxFileBytes = MAX_IMAGE_BYTES) {
+  const reqUrl = typeof req === 'string' ? req : req.url;
+  if (!typeFits(reqUrl, response)) return Promise.resolve();
   const job = writeChain.then(async () => {
     if (isImage) {
       const len = Number(response.headers.get('content-length') || 0);
@@ -114,6 +133,14 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(async c => {
     await c.addAll(critical);
     await Promise.allSettled(rest.map(p => c.add(p)));
+    /* FIX-ALL24: addAll stores a 200 HTML fallback under a .js
+       URL without complaint — evict type-mismatched shell
+       entries so offline boot gets a real 504/watchdog, not
+       HTML-as-JS from cache. */
+    for (const req of await c.keys()) {
+      const hit = await c.match(req);
+      if (hit && !typeFits(req.url, hit)) await c.delete(req);
+    }
   }).then(() => self.skipWaiting()));
 });
 
@@ -141,7 +168,7 @@ self.addEventListener('fetch', e => {
       /* FIX-ALL23: a stored 206 partial (or error) sliced as the
          full file corrupts every later range. Only a real 200
          counts as the full copy; anything else is evicted. */
-      if (hit && hit.status !== 200) {
+      if (hit && (hit.status !== 200 || !typeFits(req.url, hit))) {
         await cache.delete(req, { ignoreSearch: true }).catch(() => {});
         hit = null;
       }
@@ -268,7 +295,12 @@ self.addEventListener('fetch', e => {
   /* Images: cache-first, count+byte capped (shell protected), offline
      placeholder for anything never cached. */
   e.respondWith((async () => {
-    const hit = await caches.match(req);
+    let hit = await caches.match(req);
+    /* FIX-ALL24: a stored error/HTML-as-image entry was served
+       forever (cache-first never revalidates). Evict and refetch. */
+    if (hit && (hit.status !== 200 || !typeFits(req.url, hit))) {
+      await caches.delete(req).catch(() => {}); hit = null;
+    }
     if (hit) return hit;
     try {
       const r = await fetch(req);
