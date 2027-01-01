@@ -1,4 +1,4 @@
-/* Whole Heart service worker — FIX-ALL24 (v20).
+/* Whole Heart service worker — FIX-ALL25 (v21).
    Shell: precached, protected from pruning; uncached offline images
    get an SVG placeholder; offline JS/CSS always resolves a real 504
    (never respondWith(undefined)) for the boot watchdog.
@@ -18,7 +18,7 @@
    waitUntil; a quota error prunes half the cache and retries once.
    HTML/JS/CSS stay network-first so a new deploy is never stuck
    behind a stale shell; video/cross-origin never cache. */
-const C = 'whole-heart-v20'; // FIX-ALL24: drop v19 so the old shell cannot linger
+const C = 'whole-heart-v21'; // FIX-ALL25: drop v20 so the old shell cannot linger
 const AUDIO_CACHE = 'whole-heart-audio-v2'; // FIX-ALL24: flush v1 (never versioned; poisoned entries survived every deploy)
 const MAX_RUNTIME = 80;
 const MAX_RUNTIME_BYTES = 40 * 1024 * 1024;
@@ -172,6 +172,22 @@ self.addEventListener('fetch', e => {
         await cache.delete(req, { ignoreSearch: true }).catch(() => {});
         hit = null;
       }
+      if (hit) {
+        /* FIX-ALL25: cache-first audio never revalidated, so a
+           replaced track at the same URL was stale forever.
+           Conditional revalidate in the background (ETag); a
+           200 replaces the entry, 304/offline keeps it. No
+           full re-download when unchanged. */
+        const etag = hit.headers.get('etag');
+        if (etag) e.waitUntil((async () => {
+          try {
+            const r = await fetch(req.url, { headers: { 'If-None-Match': etag } });
+            if (r.status === 200 && (r.type === 'basic' || r.type === 'default')) {
+              await cachePut(new Request(req.url), r.clone(), true, AUDIO_CACHE, MAX_AUDIO_FILE_BYTES);
+            }
+          } catch (err) { /* offline: cached copy stands */ }
+        })());
+      }
       const range = req.headers.get('range');
       if (hit && range) {
         const blob = await hit.blob();
@@ -193,7 +209,9 @@ self.addEventListener('fetch', e => {
         }
         return hit;
       }
-      if (hit) return hit;
+      if (hit) {
+        return hit;
+      }
       try {
         const r = await fetch(req);
         /* FIX-ALL23: a network 206 to a range request is returned

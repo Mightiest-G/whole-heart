@@ -1728,7 +1728,7 @@
       [role="dialog"] :focus-visible { outline: 3px solid #fda4af; outline-offset: 2px; }
       button[data-wh-locked-chapter="1"] { cursor: not-allowed; }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall24-20261231"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall25-20270101"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -3294,6 +3294,84 @@
         obs.observe(document.body, { childList: true, subtree: true, characterData: true });
       })();
     </script>
+    <script>
+      /* FIX-ALL25 resume/SW/audio: the bundle's WebAudio BGM
+         suspends/resumes on visibility, but its HTML5 fallback
+         <audio> (used when WebAudio load fails, e.g. offline
+         first play) had NO hide/resume handling — it kept
+         playing hidden or stayed paused forever on return, and
+         nothing retried it when connectivity came back. Speech
+         paused by the OS on hide likewise never resumed.
+         This shim only resumes what IT paused (or what was
+         playing when the network dropped); a user/game pause
+         is never overridden. Music under a modal is untouched:
+         modal open/close is not a hide. */
+      (function () {
+        var pausedByUs = new Set(), intended = new Set();
+        var speechPausedByUs = false;
+        document.addEventListener('play', function (e) {
+          if (e.target && e.target.tagName === 'AUDIO') intended.add(e.target);
+        }, true);
+        document.addEventListener('pause', function (e) {
+          if (e.target && e.target.tagName === 'AUDIO' &&
+              !pausedByUs.has(e.target)) intended.delete(e.target);
+        }, true);
+        function hide() {
+          document.querySelectorAll('audio').forEach(function (a) {
+            if (!a.paused && !a.ended) { pausedByUs.add(a); a.pause(); }
+          });
+          try {
+            var ss = window.speechSynthesis;
+            if (ss && ss.speaking && !ss.paused) {
+              speechPausedByUs = true; ss.pause();
+            }
+          } catch (e) {}
+        }
+        function show() {
+          pausedByUs.forEach(function (a) {
+            if (document.contains(a) && intended.has(a)) {
+              var pr = a.play(); if (pr) pr.catch(function () {});
+            }
+          });
+          pausedByUs.clear();
+          if (speechPausedByUs) {
+            speechPausedByUs = false;
+            try { window.speechSynthesis.resume(); } catch (e) {}
+          }
+        }
+        document.addEventListener('visibilitychange', function () {
+          if (document.hidden) hide(); else show();
+        });
+        window.addEventListener('pagehide', hide);
+        window.addEventListener('pageshow', function (e) {
+          if (e.persisted) show(); /* bfcache restore */
+        });
+        /* Offline -> online: an <audio> that errored/stalled
+           while offline (SW 504) never retries on its own.
+           Reload + replay only elements that were intended
+           to be playing; never start audio unprompted. */
+        window.addEventListener('online', function () {
+          intended.forEach(function (a) {
+            if (!document.contains(a)) { intended.delete(a); return; }
+            if (a.error || a.networkState === 3 /* NO_SOURCE */) {
+              try { a.load(); } catch (e) {}
+            }
+            if (a.paused && !document.hidden) {
+              var pr = a.play(); if (pr) pr.catch(function () {});
+            }
+          });
+          if (window.__whSwUpdate) window.__whSwUpdate();
+        });
+      })();
+    </script>
     <script src="assets/game-ui3.js" onerror="window.__whBootFailed && window.__whBootFailed()"></script>
-  <script>if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}) /* FIX-ALL24: sw.js itself never HTTP-cached, deploys seen on next visit */.catch(()=>{})</script></body>
+  <script>if('serviceWorker'in navigator){navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}) /* FIX-ALL24: sw.js itself never HTTP-cached */.then(function(reg){
+/* FIX-ALL25: a long-lived tab/PWA never re-checked for a new SW
+   (register once at boot), so deploys landed only on full reload.
+   Check on return-to-visible and on reconnect, throttled; the new
+   SW skipWaiting/claims but the page is NOT force-reloaded
+   mid-scene — the next navigation gets the new shell. */
+var lastCheck=0;window.__whSwUpdate=function(){var now=Date.now();if(now-lastCheck<60000)return;lastCheck=now;reg.update().catch(function(){});};
+document.addEventListener('visibilitychange',function(){if(!document.hidden)window.__whSwUpdate();});
+}).catch(()=>{})}</script></body>
 </html>
