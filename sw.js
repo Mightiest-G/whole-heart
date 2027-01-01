@@ -1,4 +1,4 @@
-/* Whole Heart service worker — FIX-ALL20 (v16).
+/* Whole Heart service worker — FIX-ALL21 (v17).
    Shell: precached, protected from pruning; uncached offline images
    get an SVG placeholder; offline JS/CSS always resolves a real 504
    (never respondWith(undefined)) for the boot watchdog.
@@ -18,7 +18,7 @@
    waitUntil; a quota error prunes half the cache and retries once.
    HTML/JS/CSS stay network-first so a new deploy is never stuck
    behind a stale shell; video/cross-origin never cache. */
-const C = 'whole-heart-v16'; // FIX-ALL20: drop v15 so the old shell cannot linger
+const C = 'whole-heart-v17'; // FIX-ALL21: drop v16 so the old shell cannot linger
 const AUDIO_CACHE = 'whole-heart-audio-v1';
 const MAX_RUNTIME = 80;
 const MAX_RUNTIME_BYTES = 40 * 1024 * 1024;
@@ -166,15 +166,30 @@ self.addEventListener('fetch', e => {
   if (req.headers.has('range')) return; /* video/other ranges: network only */
 
   if (req.mode === 'navigate') {
-    e.respondWith(
-      fetch(req).then(r => {
-        if (r.ok) e.waitUntil(cachePut('./index.html', r.clone(), false));
-        return r;
-      }).catch(async () =>
-        (await caches.match('./index.html')) ||
-        new Response('<!doctype html><title>Whole Heart</title><p>Offline — reconnect once to finish installing Whole Heart.</p>',
-          { headers: { 'Content-Type': 'text/html; charset=utf-8' } }))
-    );
+    /* FIX-ALL21: a hanging network or a 404/500 deep link used to
+       strand the player on a blank/error page despite a cached
+       shell. Race the network against 4s; non-ok or timeout serves
+       the cached shell, and the network copy still refreshes it. */
+    const network = fetch(req).then(r => {
+      if (r.ok) e.waitUntil(cachePut('./index.html', r.clone(), false));
+      return r;
+    });
+    e.waitUntil(network.catch(() => {}));
+    e.respondWith((async () => {
+      const cached = await caches.match('./index.html') ||
+        await caches.match('./');
+      try {
+        const r = await Promise.race([
+          network,
+          new Promise(res => setTimeout(() => res(null), 4000))
+        ]);
+        if (r && (r.ok || !cached)) return r;
+        if (cached) return cached;
+        if (r) return r;
+      } catch (err) { if (cached) return cached; }
+      return new Response('<!doctype html><title>Whole Heart</title><p>Offline — reconnect once to finish installing Whole Heart.</p>',
+        { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    })());
     return;
   }
 
@@ -191,6 +206,7 @@ self.addEventListener('fetch', e => {
         /* Never resolve undefined: an uncached script/style offline
            is a clean 504 the boot watchdog can report and retry. */
         (await caches.match(req)) ||
+        (await caches.match(req, { ignoreSearch: true })) ||
         new Response('', { status: 504, statusText: 'Offline' }))
     );
     return;
