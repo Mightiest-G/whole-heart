@@ -1,4 +1,4 @@
-/* Whole Heart service worker — FIX-ALL21 (v17).
+/* Whole Heart service worker — FIX-ALL22 (v18).
    Shell: precached, protected from pruning; uncached offline images
    get an SVG placeholder; offline JS/CSS always resolves a real 504
    (never respondWith(undefined)) for the boot watchdog.
@@ -18,7 +18,7 @@
    waitUntil; a quota error prunes half the cache and retries once.
    HTML/JS/CSS stay network-first so a new deploy is never stuck
    behind a stale shell; video/cross-origin never cache. */
-const C = 'whole-heart-v17'; // FIX-ALL21: drop v16 so the old shell cannot linger
+const C = 'whole-heart-v18'; // FIX-ALL22: drop v17 so the old shell cannot linger
 const AUDIO_CACHE = 'whole-heart-audio-v1';
 const MAX_RUNTIME = 80;
 const MAX_RUNTIME_BYTES = 40 * 1024 * 1024;
@@ -106,7 +106,15 @@ function cachePut(req, response, isImage, cacheName = C, maxFileBytes = MAX_IMAG
 }
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(C).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  /* FIX-ALL22: addAll is atomic — one missing icon/manifest/css
+     killed the whole SW install and the old shell stayed forever.
+     Page + game bundles are critical; the rest is best-effort. */
+  const critical = SHELL.filter(p => /index\.html$|\.js$|^\.\/$/.test(p));
+  const rest = SHELL.filter(p => critical.indexOf(p) === -1);
+  e.waitUntil(caches.open(C).then(async c => {
+    await c.addAll(critical);
+    await Promise.allSettled(rest.map(p => c.add(p)));
+  }).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -137,10 +145,11 @@ self.addEventListener('fetch', e => {
         if (m && (m[1] || m[2])) {
           const start = m[1] ? Number(m[1]) : Math.max(0, blob.size - Number(m[2]));
           let end = m[1] && m[2] ? Math.min(Number(m[2]), blob.size - 1) : blob.size - 1;
-          if (start >= blob.size) {
+          /* FIX-ALL22: bytes=5-3 / bytes=-0 served a wrong 1-byte
+             206 instead of a spec 416. */
+          if (start >= blob.size || end < start) {
             return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${blob.size}` } });
           }
-          if (end < start) end = start;
           const slice = blob.slice(start, end + 1);
           const headers = new Headers(hit.headers);
           headers.set('Content-Range', `bytes ${start}-${end}/${blob.size}`);
@@ -171,7 +180,9 @@ self.addEventListener('fetch', e => {
        shell. Race the network against 4s; non-ok or timeout serves
        the cached shell, and the network copy still refreshes it. */
     const network = fetch(req).then(r => {
-      if (r.ok) e.waitUntil(cachePut('./index.html', r.clone(), false));
+      /* FIX-ALL22: caching a redirected response and later serving
+         it to a navigation errors in Chrome — never store one. */
+      if (r.ok && !r.redirected) e.waitUntil(cachePut('./index.html', r.clone(), false));
       return r;
     });
     e.waitUntil(network.catch(() => {}));
@@ -196,19 +207,31 @@ self.addEventListener('fetch', e => {
   if (!CACHEABLE.test(url.pathname)) return; /* video/etc: network only */
 
   if (NETWORK_FIRST.test(url.pathname)) {
-    e.respondWith(
-      fetch(req).then(r => {
-        if (r.ok && (r.type === 'basic' || r.type === 'default')) {
-          e.waitUntil(cachePut(req, r.clone(), false));
-        }
-        return r;
-      }).catch(async () =>
-        /* Never resolve undefined: an uncached script/style offline
-           is a clean 504 the boot watchdog can report and retry. */
-        (await caches.match(req)) ||
-        (await caches.match(req, { ignoreSearch: true })) ||
-        new Response('', { status: 504, statusText: 'Offline' }))
-    );
+    /* FIX-ALL22: network-first with no timeout stranded boot on a
+       hanging connection despite a cached bundle (nav had a race,
+       JS/CSS did not). Race 4s, fall back to cache, keep the
+       network copy refreshing the cache in the background. */
+    const network = fetch(req).then(r => {
+      if (r.ok && !r.redirected && (r.type === 'basic' || r.type === 'default')) {
+        e.waitUntil(cachePut(req, r.clone(), false));
+      }
+      return r;
+    });
+    e.waitUntil(network.catch(() => {}));
+    e.respondWith((async () => {
+      const cached = (await caches.match(req)) ||
+        (await caches.match(req, { ignoreSearch: true }));
+      try {
+        const r = await Promise.race([
+          network,
+          new Promise(res => setTimeout(() => res(null), 4000))
+        ]);
+        if (r && (r.ok || !cached)) return r;
+        if (cached) return cached;
+        if (r) return r;
+      } catch (err) { if (cached) return cached; }
+      return new Response('', { status: 504, statusText: 'Offline' });
+    })());
     return;
   }
 

@@ -1728,7 +1728,7 @@
       [role="dialog"] :focus-visible { outline: 3px solid #fda4af; outline-offset: 2px; }
       button[data-wh-locked-chapter="1"] { cursor: not-allowed; }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall21-20261231"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall22-20261231"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -2006,6 +2006,19 @@
           var wait = Math.max(0, srBusyUntil - Date.now());
           srTimer = setTimeout(function () {
             srTimer = null;
+            /* FIX-ALL22: battle-log lines pumped/spoke under an open
+               modal, over its heading/focus (only dialogue was held).
+               Hold log at the head until the modal closes; locked
+               still jumps (its handler filters the queue first).
+               A log line held >20s is stale — drop it rather than
+               narrating an old exchange into a new scene. */
+            var head = srQueue[0];
+            if (head && head.kind === 'log' &&
+                typeof currentModal !== 'undefined' && currentModal) {
+              if (Date.now() - (head.at || 0) > 20000) { srQueue.shift(); srPump(); return; }
+              srTimer = setTimeout(function () { srTimer = null; srPump(); }, 600);
+              return;
+            }
             var item = srQueue.shift();
             if (!item) return;
             /* FIX-ALL18: dedupe is kind-aware — two identical log
@@ -2048,8 +2061,14 @@
                150-char line off mid-sentence when a log line
                followed; 28ms/char capped 4.5s is closer to SR pace
                without stalling battle logs for a full reading. */
-            srBusyUntil = Date.now() + (item.kind === 'dialogue'
-              ? Math.min(4500, 800 + item.text.length * 28) : 850);
+            /* FIX-ALL22: fixed 850ms cut long log lines and locked
+               reasons off mid-sentence when the next item landed.
+               Locked (rare, must-read) paces like dialogue; log
+               paces faster but still scales, capped so a burst
+               cannot backlog minutes of stale narration. */
+            srBusyUntil = Date.now() + (item.kind === 'log'
+              ? Math.min(2200, 700 + item.text.length * 16)
+              : Math.min(4500, 800 + item.text.length * 28));
             srPump();
           }, wait);
         }
@@ -2074,13 +2093,20 @@
                reasons are still never dropped. */
             var di = srQueue.findIndex(function (i) { return i.kind === 'dialogue'; });
             if (di !== -1) srQueue.splice(di, 1);
-            else if (kind === 'dialogue') return;
+            /* FIX-ALL22: dialogue at cap was dropped silently, but
+               announce() had already marked it last-spoken, so it
+               never re-spoke. Current dialogue outranks the oldest
+               (stalest) log line. */
+            else if (kind === 'dialogue') {
+              var dli = srQueue.findIndex(function (i) { return i.kind === 'log'; });
+              if (dli !== -1) srQueue.splice(dli, 1); else return;
+            }
             else if (srQueue.length >= 16) {
               var li = srQueue.findIndex(function (i) { return i.kind === 'log'; });
               if (li !== -1) srQueue.splice(li, 1);
             }
           }
-          srQueue.push({ text: text, kind: kind });
+          srQueue.push({ text: text, kind: kind, at: Date.now() });
           srPump();
         }
         /* FIX-ALL19: change-tracked dialogue announce. queueSync
@@ -2466,8 +2492,12 @@
                 modal.setAttribute('aria-label', lab);
                 modal.dataset.whLabel = '1';
               } else if (!lab && modal.dataset.whLabel) {
-                modal.removeAttribute('aria-label');
-                delete modal.dataset.whLabel;
+                /* FIX-ALL22: heading-less content left an unlabelled
+                   aria-modal dialog (SR announced just "dialog"). */
+                modal.setAttribute('aria-label', 'Game dialog');
+              } else if (!lab && !modal.getAttribute('aria-label')) {
+                modal.setAttribute('aria-label', 'Game dialog');
+                modal.dataset.whLabel = '1';
               }
               var ae = document.activeElement;
               /* FIX-ALL20: focus left on a now-hidden/disabled control
@@ -2528,9 +2558,9 @@
           if (label) {
             modal.setAttribute('aria-label', label);
             modal.dataset.whLabel = '1';
-          } else if (modal.dataset.whLabel) {
-            modal.removeAttribute('aria-label');
-            delete modal.dataset.whLabel;
+          } else if (modal.dataset.whLabel || !modal.getAttribute('aria-label')) {
+            modal.setAttribute('aria-label', 'Game dialog'); /* FIX-ALL22 */
+            modal.dataset.whLabel = '1';
           }
           if (!modal.contains(document.activeElement)) {
             var target = heading || modalFocusables(modal)[0];
@@ -2542,6 +2572,20 @@
             }
           }
         }
+        /* FIX-ALL22: focus could escape the aria-modal dialog to a
+           background control (SR virtual-cursor activation, click,
+           React re-render) and the Tab trap only wrapped at the
+           ends. Pull escaped focus back to heading/first control. */
+        document.addEventListener('focusin', function (e) {
+          if (!currentModal || !document.contains(currentModal)) return;
+          if (e.target && currentModal.contains(e.target)) return;
+          var h = currentModal.querySelector('h1, h2, h3');
+          var tgt = h || modalFocusables(currentModal)[0];
+          if (tgt) {
+            if (h && !h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1');
+            try { tgt.focus({ preventScroll: true }); } catch (err) {}
+          }
+        });
         document.addEventListener('keydown', function (e) {
           var isEscape = e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27;
           if (!isEscape && e.key !== 'Tab') return;
@@ -2658,7 +2702,13 @@
           /* FIX-ALL18: banner is a visual duplicate of the match log
              (Bunnys toast pattern: aria-hidden copy, SR hears the
              queued log line once, not banner text out of order). */
-          if (banner.getAttribute('aria-hidden') !== 'true') {
+          /* FIX-ALL22: never aria-hide a banner containing a
+             focusable control (focusable-but-hidden is unreachable
+             for SR/keyboard). Text-only banners stay hidden. */
+          var bannerFocusable = banner.querySelector(
+            'button, a[href], input, select, textarea, [tabindex]');
+          if (bannerFocusable) banner.removeAttribute('aria-hidden');
+          else if (banner.getAttribute('aria-hidden') !== 'true') {
             banner.setAttribute('aria-hidden', 'true');
           }
           var hpRow = document.querySelector('.wh-battle > div:first-child');
