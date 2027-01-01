@@ -1728,7 +1728,7 @@
       [role="dialog"] :focus-visible { outline: 3px solid #fda4af; outline-offset: 2px; }
       button[data-wh-locked-chapter="1"] { cursor: not-allowed; }
     </style>
-  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall22-20261231"></head>
+  <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#020617"><meta name="wh-build" content="fixall23-20261231"></head>
   <body>
     <div id="root">
       <div class="boot" role="status" aria-label="Loading game">
@@ -2012,10 +2012,32 @@
                still jumps (its handler filters the queue first).
                A log line held >20s is stale — drop it rather than
                narrating an old exchange into a new scene. */
+            /* FIX-ALL23: only the head was modal-checked, so a
+               dialogue queued BEHIND a held log line sat through
+               the modal and spoke stale on close, and a locked
+               reason behind the log never jumped. Pre-scan under
+               a modal: drop dialogue (forget it so queueSync
+               re-announces on close), let locked jump the held
+               log. A log line >20s old is stale in ANY queue
+               (burst backlog), not only under a modal. */
+            if (typeof currentModal !== 'undefined' && currentModal) {
+              srQueue = srQueue.filter(function (i) {
+                if (i.kind === 'dialogue') {
+                  if (lastDialogue === i.text) lastDialogue = '';
+                  return false;
+                }
+                return true;
+              });
+              var li2 = srQueue.findIndex(function (i) { return i.kind === 'locked'; });
+              if (li2 > 0) srQueue.unshift(srQueue.splice(li2, 1)[0]);
+            }
             var head = srQueue[0];
             if (head && head.kind === 'log' &&
+                Date.now() - (head.at || 0) > 20000) {
+              srQueue.shift(); srPump(); return;
+            }
+            if (head && head.kind === 'log' &&
                 typeof currentModal !== 'undefined' && currentModal) {
-              if (Date.now() - (head.at || 0) > 20000) { srQueue.shift(); srPump(); return; }
               srTimer = setTimeout(function () { srTimer = null; srPump(); }, 600);
               return;
             }
@@ -2051,7 +2073,22 @@
                landing after it. */
             var gen = ++srGen;
             setTimeout(function () {
-              if (gen === srGen) live.textContent = item.text;
+              if (gen !== srGen) return;
+              /* FIX-ALL23: a modal opening inside this 30ms still
+                 got the dialogue/log write under its heading.
+                 Dialogue drops (re-announced on close); log
+                 requeues at the head with its original age so
+                 the >20s stale rule still applies. Locked speaks. */
+              if (item.kind !== 'locked' &&
+                  typeof currentModal !== 'undefined' && currentModal) {
+                if (item.kind === 'dialogue') {
+                  if (lastDialogue === item.text) lastDialogue = '';
+                } else {
+                  srQueue.unshift(item);
+                }
+                return;
+              }
+              live.textContent = item.text;
             }, 30);
             /* FIX-ALL20: a long dialogue line was overwritten in the
                live region 1.1s after it landed, cutting the screen
@@ -2092,7 +2129,14 @@
                the OLDEST log line (stalest) makes room. Locked
                reasons are still never dropped. */
             var di = srQueue.findIndex(function (i) { return i.kind === 'dialogue'; });
-            if (di !== -1) srQueue.splice(di, 1);
+            if (di !== -1) {
+              /* FIX-ALL23: evicting pending dialogue left
+                 lastDialogue marked spoken, so it never re-spoke
+                 (same hole FIX-ALL22 closed for at-cap enqueue).
+                 Forget only the evicted line; queueSync re-arms. */
+              var evicted = srQueue.splice(di, 1)[0];
+              if (evicted && lastDialogue === evicted.text) lastDialogue = '';
+            }
             /* FIX-ALL22: dialogue at cap was dropped silently, but
                announce() had already marked it last-spoken, so it
                never re-spoke. Current dialogue outranks the oldest
@@ -2462,13 +2506,21 @@
           });
           return best;
         }
+        /* FIX-ALL23: getClientRects() is non-empty for
+           visibility:hidden / aria-hidden controls, so the Tab
+           trap and focus pull-back could land on an invisible,
+           SR-unreachable control. One visibility test everywhere
+           focus is chosen (trap, pull-back, opener restore). */
+        function whVisible(el) {
+          if (!el || el.disabled || el.getClientRects().length === 0) return false;
+          if (el.closest && el.closest('[aria-hidden="true"]')) return false;
+          var cs = window.getComputedStyle(el);
+          return cs.display !== 'none' && cs.visibility !== 'hidden';
+        }
         function modalFocusables(modal) {
           return Array.prototype.filter.call(
             modal.querySelectorAll('button, a[href], input, select, textarea, [tabindex]'),
-            function (el) {
-              return !el.disabled && el.tabIndex >= 0 &&
-                el.getClientRects().length > 0;
-            });
+            function (el) { return el.tabIndex >= 0 && whVisible(el); });
         }
         function syncModal() {
           var modal = topModal();
@@ -2503,8 +2555,7 @@
               /* FIX-ALL20: focus left on a now-hidden/disabled control
                  inside the modal is as lost as body focus. */
               if (!ae || ae === document.body ||
-                  (modal.contains(ae) && ae !== h &&
-                   (ae.disabled || ae.getClientRects().length === 0))) {
+                  (modal.contains(ae) && ae !== h && !whVisible(ae))) { /* FIX-ALL23 */
                 var tgt = h || modalFocusables(modal)[0];
                 if (tgt) {
                   if (h && !h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1');
@@ -2527,14 +2578,12 @@
                  control so SR/keyboard place is never just lost. */
               var back = null;
               if (modalOpener && document.contains(modalOpener) &&
-                  !modalOpener.disabled &&
-                  modalOpener.getClientRects().length > 0) back = modalOpener;
+                  whVisible(modalOpener)) back = modalOpener; /* FIX-ALL23 */
               if (!back && modalOpener) {
                 var cands = document.querySelectorAll(
                   '#root header button, .wh-dialogue-main button, #root button');
                 for (var ci = 0; ci < cands.length; ci++) {
-                  if (!cands[ci].disabled &&
-                      cands[ci].getClientRects().length > 0) { back = cands[ci]; break; }
+                  if (whVisible(cands[ci])) { back = cands[ci]; break; } /* FIX-ALL23 */
                 }
               }
               if (back) { try { back.focus({ preventScroll: true }); } catch (e) {} }
@@ -2577,6 +2626,10 @@
            React re-render) and the Tab trap only wrapped at the
            ends. Pull escaped focus back to heading/first control. */
         document.addEventListener('focusin', function (e) {
+          /* FIX-ALL23: sync first — focus escaping in the same
+             frame a modal mounted was checked against a stale
+             (null) currentModal and never pulled back. */
+          syncModal();
           if (!currentModal || !document.contains(currentModal)) return;
           if (e.target && currentModal.contains(e.target)) return;
           var h = currentModal.querySelector('h1, h2, h3');

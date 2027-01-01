@@ -1,4 +1,4 @@
-/* Whole Heart service worker — FIX-ALL22 (v18).
+/* Whole Heart service worker — FIX-ALL23 (v19).
    Shell: precached, protected from pruning; uncached offline images
    get an SVG placeholder; offline JS/CSS always resolves a real 504
    (never respondWith(undefined)) for the boot watchdog.
@@ -18,7 +18,7 @@
    waitUntil; a quota error prunes half the cache and retries once.
    HTML/JS/CSS stay network-first so a new deploy is never stuck
    behind a stale shell; video/cross-origin never cache. */
-const C = 'whole-heart-v18'; // FIX-ALL22: drop v17 so the old shell cannot linger
+const C = 'whole-heart-v19'; // FIX-ALL23: drop v18 so the old shell cannot linger
 const AUDIO_CACHE = 'whole-heart-audio-v1';
 const MAX_RUNTIME = 80;
 const MAX_RUNTIME_BYTES = 40 * 1024 * 1024;
@@ -137,7 +137,14 @@ self.addEventListener('fetch', e => {
     /* FIX-ALL11: cache-first audio with real Range slices. */
     e.respondWith((async () => {
       const cache = await caches.open(AUDIO_CACHE);
-      const hit = await cache.match(req, { ignoreSearch: true });
+      let hit = await cache.match(req, { ignoreSearch: true });
+      /* FIX-ALL23: a stored 206 partial (or error) sliced as the
+         full file corrupts every later range. Only a real 200
+         counts as the full copy; anything else is evicted. */
+      if (hit && hit.status !== 200) {
+        await cache.delete(req, { ignoreSearch: true }).catch(() => {});
+        hit = null;
+      }
       const range = req.headers.get('range');
       if (hit && range) {
         const blob = await hit.blob();
@@ -162,8 +169,31 @@ self.addEventListener('fetch', e => {
       if (hit) return hit;
       try {
         const r = await fetch(req);
+        /* FIX-ALL23: a network 206 to a range request is returned
+           as-is (never stored, below) — slicing it again as if
+           full would double-offset the audio. */
         if (r.status === 200 && (r.type === 'basic' || r.type === 'default')) {
           e.waitUntil(cachePut(new Request(req.url), r.clone(), true, AUDIO_CACHE, MAX_AUDIO_FILE_BYTES));
+        }
+        /* FIX-ALL23: a 200 full reply to a Range request (server
+           ignored Range) is sliced to a real 206 so seeking works
+           on first play, same as the cached path. */
+        if (range && r.status === 200) {
+          const blob = await r.clone().blob();
+          const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+          if (m && (m[1] || m[2])) {
+            const start = m[1] ? Number(m[1]) : Math.max(0, blob.size - Number(m[2]));
+            const end = m[1] && m[2] ? Math.min(Number(m[2]), blob.size - 1) : blob.size - 1;
+            if (start >= blob.size || end < start) {
+              return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${blob.size}` } });
+            }
+            const slice = blob.slice(start, end + 1);
+            const headers = new Headers(r.headers);
+            headers.set('Content-Range', `bytes ${start}-${end}/${blob.size}`);
+            headers.set('Content-Length', String(slice.size));
+            headers.set('Accept-Ranges', 'bytes');
+            return new Response(slice, { status: 206, headers });
+          }
         }
         return r; /* 206 partials are returned, never stored */
       } catch (err) {
@@ -237,14 +267,27 @@ self.addEventListener('fetch', e => {
 
   /* Images: cache-first, count+byte capped (shell protected), offline
      placeholder for anything never cached. */
-  e.respondWith(
-    caches.match(req).then(hit => hit || fetch(req).then(r => {
-      if (r.ok && (r.type === 'basic' || r.type === 'default')) {
+  e.respondWith((async () => {
+    const hit = await caches.match(req);
+    if (hit) return hit;
+    try {
+      const r = await fetch(req);
+      /* FIX-ALL23: redirected image responses are not stored
+         (same rule as nav/assets); a non-ok reply falls back to
+         a version-skewed cached copy before placeholdering. */
+      if (r.ok && !r.redirected && (r.type === 'basic' || r.type === 'default')) {
         e.waitUntil(cachePut(req, r.clone(), true));
+        return r;
       }
-      return r;
-    }).catch(() => IMAGE.test(url.pathname)
-      ? new Response(PLACEHOLDER, { headers: { 'Content-Type': 'image/svg+xml' } })
-      : new Response('', { status: 504, statusText: 'Offline' })))
-  );
+      if (r.ok) return r;
+      const skewed = await caches.match(req, { ignoreSearch: true });
+      return skewed || r;
+    } catch (err) {
+      const skewed = await caches.match(req, { ignoreSearch: true });
+      if (skewed) return skewed;
+      return IMAGE.test(url.pathname)
+        ? new Response(PLACEHOLDER, { headers: { 'Content-Type': 'image/svg+xml' } })
+        : new Response('', { status: 504, statusText: 'Offline' });
+    }
+  })());
 });
